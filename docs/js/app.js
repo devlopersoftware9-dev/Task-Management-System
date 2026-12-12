@@ -8,12 +8,12 @@ import {
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot,
   serverTimestamp, writeBatch, runTransaction, arrayUnion, increment,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { firebaseConfig, EMAIL_DOMAIN, APP_TITLE } from './firebase-config.js?v=1';
+import { firebaseConfig, EMAIL_DOMAIN, APP_TITLE } from './firebase-config.js?v=2';
 import {
   ROLES, PERM_LABELS, effectivePerms, todayStr, dateStr, fmtDate, addDays, daysBetween, slug,
   taskMetrics, groupReport, trend, lastWeeks, lastMonths, pendingAgeing, AGE_BUCKETS, toCSV, searchMatch,
   weekStart, weekEnd, monthStart, monthEnd,
-} from './logic.js?v=1';
+} from './logic.js?v=2';
 
 // ---------------------------------------------------------------- helpers
 const $ = (s, r = document) => r.querySelector(s);
