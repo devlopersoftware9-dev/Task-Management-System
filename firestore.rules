@@ -1,0 +1,75 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function setupPath() { return /databases/$(database)/documents/settings/setup; }
+    function me() { return get(userPath(request.auth.uid)).data; }
+    function active() { return signedIn() && exists(userPath(request.auth.uid)) && me().get('active', true) != false; }
+    function isSuper() { return active() && me().role == 'superadmin'; }
+    function perm(p) { return isSuper() || (active() && me().get('perms', {}).get(p, false) == true); }
+
+    // ---- Users: everyone logged-in can see names (for assigning); only Super Admin can change.
+    match /users/{uid} {
+      allow read: if active() || (signedIn() && request.auth.uid == uid);
+      // first-time setup: the very first account makes itself Super Admin, together with settings/setup
+      allow create: if isSuper()
+        || (signedIn() && request.auth.uid == uid && request.resource.data.role == 'superadmin'
+            && !exists(setupPath()) && existsAfter(setupPath()));
+      // Super Admin can't demote / disable himself by mistake
+      allow update: if isSuper() && (uid != request.auth.uid
+        || (request.resource.data.role == 'superadmin' && request.resource.data.get('active', true) == true));
+      allow delete: if false;
+    }
+
+    match /settings/setup {
+      allow get: if true;
+      allow create: if signedIn() && !exists(setupPath())
+        && getAfter(userPath(request.auth.uid)).data.role == 'superadmin';
+      allow update, delete: if false;
+    }
+    match /settings/{id} {
+      allow read: if active();
+      allow write: if isSuper() && id != 'setup';
+    }
+
+    match /counters/{id} {
+      allow read, write: if perm('assign');
+    }
+
+    // ---- Tasks
+    match /tasks/{id} {
+      allow read: if active() && (perm('viewAll')
+        || resource.data.assigneeUid == request.auth.uid
+        || resource.data.assignerUid == request.auth.uid);
+
+      allow create: if perm('assign')
+        && request.resource.data.assignerUid == request.auth.uid
+        && request.resource.data.status == 'pending';
+
+      allow update: if active() && (
+        isSuper()
+        // assigner: full control of own tasks, but can't hand the task to another assigner
+        || (resource.data.assignerUid == request.auth.uid
+            && request.resource.data.assignerUid == resource.data.assignerUid)
+        // assignee: only due date / remarks history / mark done
+        || (resource.data.assigneeUid == request.auth.uid
+            && resource.data.status == 'pending'
+            && request.resource.data.status in ['pending', 'done']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                 'currentDue', 'history', 'status', 'updatesCount', 'lastUpdateAt', 'lastUpdateBy',
+                 'lastRemarks', 'completedDate', 'completedAt', 'daysTaken']))
+      );
+
+      allow delete: if isSuper() || (active() && resource.data.assignerUid == request.auth.uid);
+    }
+
+    // ---- Notifications: only the receiver reads / clears them
+    match /notifications/{id} {
+      allow read, delete: if active() && resource.data.toUid == request.auth.uid;
+      allow create: if active() && request.resource.data.fromUid == request.auth.uid;
+      allow update: if false;
+    }
+  }
+}
