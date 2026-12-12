@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f4e8c">
+  <title>Task Management System</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="css/style.css?v=1" rel="stylesheet">
+</head>
+<body>
+  <!-- Loading -->
+  <div id="loading" class="center-screen">
+    <div class="spinner-border text-primary" role="status"></div>
+    <div class="mt-2 text-muted">Loading…</div>
+  </div>
+
+  <!-- Config missing -->
+  <div id="configScreen" class="center-screen d-none">
+    <div class="auth-card">
+      <h4><i class="bi bi-gear"></i> Setup baqi hai</h4>
+      <p>Firebase config abhi <code>docs/js/firebase-config.js</code> mein paste nahi hui. README mein diye gaye steps follow karein.</p>
+    </div>
+  </div>
+
+  <!-- Login -->
+  <div id="authScreen" class="center-screen d-none">
+    <div class="auth-card">
+      <div class="text-center mb-3">
+        <img src="icon.svg" alt="" width="56" height="56">
+        <h4 class="mt-2 mb-0 app-title">Task Management System</h4>
+        <div class="text-muted small">Apna username aur password likhein</div>
+      </div>
+      <form id="loginForm" autocomplete="on">
+        <div class="mb-2">
+          <label class="form-label">Username</label>
+          <input class="form-control form-control-lg" name="username" autocomplete="username" required autocapitalize="none">
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Password</label>
+          <input class="form-control form-control-lg" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button class="btn btn-primary btn-lg w-100 no-busy" type="submit">Login</button>
+        <div id="loginErr" class="text-danger small mt-2"></div>
+      </form>
+
+      <form id="setupForm" class="d-none">
+        <div class="alert alert-info small">Pehli dafa setup: <b>Super Admin</b> ka account banayein. Yeh form sirf aik dafa nazar aata hai.</div>
+        <div class="mb-2"><label class="form-label">Pura naam</label><input class="form-control" name="name" required></div>
+        <div class="mb-2"><label class="form-label">Username</label><input class="form-control" name="username" required autocapitalize="none"></div>
+        <div class="mb-3"><label class="form-label">Password (kam az kam 6)</label><input class="form-control" name="password" type="password" minlength="6" required></div>
+        <button class="btn btn-success w-100 no-busy" type="submit">Super Admin banayein</button>
+        <div id="setupErr" class="text-danger small mt-2"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- App -->
+  <div id="app" class="d-none">
+    <header class="topbar">
+      <div class="d-flex align-items-center gap-2">
+        <img src="icon.svg" alt="" width="30" height="30">
+        <span class="fw-semibold app-title d-none d-sm-inline">Task Management</span>
+      </div>
+      <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-light position-relative no-busy" id="bellBtn" title="Notifications">
+          <i class="bi bi-bell"></i>
+          <span id="bellCount" class="badge rounded-pill bg-danger d-none">0</span>
+        </button>
+        <div class="dropdown">
+          <button class="btn btn-light dropdown-toggle no-busy" data-bs-toggle="dropdown" id="meBtn"><i class="bi bi-person-circle"></i> <span id="meName"></span></button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><span class="dropdown-item-text small text-muted" id="meRole"></span></li>
+            <li><a class="dropdown-item" href="#profile"><i class="bi bi-key"></i> Profile / Password</a></li>
+            <li><hr class="dropdown-divider"></li>
+            <li><button class="dropdown-item text-danger no-busy" id="logoutBtn"><i class="bi bi-box-arrow-right"></i> Logout</button></li>
+          </ul>
+        </div>
+      </div>
+    </header>
+
+    <nav class="sidebar" id="sidebar"></nav>
+
+    <main class="content" id="content"></main>
+
+    <nav class="bottomnav" id="bottomnav"></nav>
+  </div>
+
+  <!-- Notifications panel -->
+  <div class="offcanvas offcanvas-end" tabindex="-1" id="notifPanel">
+    <div class="offcanvas-header">
+      <h5 class="offcanvas-title"><i class="bi bi-bell"></i> Notifications</h5>
+      <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
+    </div>
+    <div class="offcanvas-body p-0">
+      <div class="d-flex justify-content-between align-items-center px-3 py-2 border-bottom">
+        <button class="btn btn-sm btn-outline-primary no-busy" id="enableNotifBtn"><i class="bi bi-phone-vibrate"></i> Phone/PC alert on karein</button>
+        <button class="btn btn-sm btn-link" id="markAllRead">Sab parh liye</button>
+      </div>
+      <div id="notifList"></div>
+    </div>
+  </div>
+
+  <!-- Generic modal -->
+  <div class="modal fade" id="modal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable modal-fullscreen-sm-down">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="modalTitle"></h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body" id="modalBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm modal -->
+  <div class="modal fade" id="confirmModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-body" id="confirmText"></div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary no-busy" data-bs-dismiss="modal" id="confirmNo">Nahi</button>
+          <button class="btn btn-danger no-busy" id="confirmYes">Haan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container position-fixed top-0 end-0 p-3" id="toasts"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script type="module" src="js/app.js?v=1"></script>
+</body>
+</html>
