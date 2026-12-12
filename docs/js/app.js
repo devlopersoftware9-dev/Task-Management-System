@@ -114,7 +114,9 @@ if (!configured) {
 
 const emailFor = username => username.includes('@') ? username.trim().toLowerCase() : `${slug(username)}@${EMAIL_DOMAIN}`;
 
+let settingUp = false; // first-time setup writes the profile itself; don't sign out meanwhile
 async function onAuth(user) {
+  if (settingUp) return;
   stopListeners();
   if (!user) return showLogin();
   try {
@@ -159,8 +161,15 @@ $('#setupForm').addEventListener('submit', async e => {
   const f = readForm(e.target);
   const btn = e.target.querySelector('button');
   btn.disabled = true; $('#setupErr').textContent = '';
+  settingUp = true;
   try {
-    const cred = await createUserWithEmailAndPassword(auth, emailFor(f.username), f.password);
+    let cred;
+    try { cred = await createUserWithEmailAndPassword(auth, emailFor(f.username), f.password); }
+    catch (err) {
+      // login already made by an earlier half-finished attempt: sign in with it and finish the profile
+      if (!String(err.code).includes('email-already-in-use')) throw err;
+      cred = await signInWithEmailAndPassword(auth, emailFor(f.username), f.password);
+    }
     const b = writeBatch(db);
     b.set(doc(db, 'users', cred.user.uid), {
       name: f.name, username: f.username, username_lc: slug(f.username), email: emailFor(f.username),
@@ -170,7 +179,11 @@ $('#setupForm').addEventListener('submit', async e => {
     b.set(doc(db, 'settings', 'setup'), { done: true, by: cred.user.uid, at: serverTimestamp() });
     await b.commit();
     location.reload();
-  } catch (err) { $('#setupErr').textContent = friendlyError(err); btn.disabled = false; }
+  } catch (err) {
+    settingUp = false;
+    $('#setupErr').textContent = friendlyError(err); btn.disabled = false;
+    if (auth.currentUser) signOut(auth).catch(() => {});
+  }
 });
 
 $('#logoutBtn').onclick = async () => { stopListeners(); await signOut(auth); location.hash = ''; };
@@ -1053,7 +1066,14 @@ async function createUser(f, data) {
   try {
     const sAuth = getAuth(sec);
     if (EMU) connectAuthEmulator(sAuth, 'http://127.0.0.1:9099', { disableWarnings: true });
-    const cred = await createUserWithEmailAndPassword(sAuth, email, f.password);
+    let cred;
+    try { cred = await createUserWithEmailAndPassword(sAuth, email, f.password); }
+    catch (err) {
+      // login exists but has no profile (half-finished earlier attempt): same password repairs it
+      if (!String(err.code).includes('email-already-in-use')) throw err;
+      try { cred = await signInWithEmailAndPassword(sAuth, email, f.password); }
+      catch { throw Object.assign(new Error('Yeh username pehle se bana hua hai. Wohi password likhein jo pehle diya tha, ya naya username rakhein.'), { code: 'x' }); }
+    }
     await setDoc(doc(db, 'users', cred.user.uid), {
       ...data, username: f.username, username_lc: slug(f.username), email, active: true, createdAt: serverTimestamp(),
     });
