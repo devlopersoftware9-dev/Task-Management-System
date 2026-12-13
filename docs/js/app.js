@@ -368,7 +368,8 @@ function renderPage(fresh) {
   const c = $('#content');
   // keep typing focus/scroll when live data refreshes
   if (!fresh && ['reports', 'profile', 'completed', 'backup', 'dossierAdmin'].includes(p)) return;
-  if (!fresh && p === 'dossier' && document.activeElement?.closest?.('#content')) return;
+  // while typing a remark, only refresh the counters (keeps the cursor in place)
+  if (!fresh && p === 'dossier' && document.activeElement?.classList?.contains('dos-rem')) { dosStats(); return; }
   if (!fresh && p === 'users' && $('#modal').classList.contains('show')) return;
   const y = window.scrollY;
   ({ inbox: () => renderTaskPage(c, 'inbox'), assigned: () => renderTaskPage(c, 'assigned'), all: () => renderTaskPage(c, 'all'),
@@ -1558,7 +1559,7 @@ function watchDossierDay() {
   S.dos.unsubMark = onSnapshot(doc(db, 'dossier_marks', markId(S.uid, d)), snap => {
     S.dos.mark = snap.exists() ? snap.data() : { items: {} };
     renderNav(); if (currentPage() === 'dossier') refreshPage();
-  }, () => {});
+  }, e => { console.warn('dossier day', e.code); S.dos.markDate = ''; S.dos.unsubMark = null; setTimeout(() => S.uid && watchDossierDay(), 5000); });
   S.unsubs.push(() => S.dos.unsubMark?.());
 }
 // a new day while the app is open: load the new day's work
@@ -1573,45 +1574,58 @@ function dossierDelayed() {
 function dossierLeft() { return dossierToday().filter(i => !isDoneToday(i)).length + dossierDelayed().length; }
 const linkOk = u => /^https?:\/\//i.test(u || '');
 
+function dosCounts() {
+  const due = dossierToday(), m = S.dos.mark?.items || {};
+  const done = due.filter(i => isDoneToday(i, m)).length;
+  return { due: due.length, done, left: due.length - done, late: dossierDelayed().length, pct: due.length ? Math.round(done * 100 / due.length) : 0 };
+}
+function dosStats() {
+  const k = dosCounts(), set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  set('dsDue', k.due); set('dsDone', k.done); set('dsLeft', k.left); set('dsLate', k.late); set('dsPct', k.pct + '%');
+  const bar = $('#dsBar'); if (bar) bar.style.width = k.pct + '%';
+  $('#dsLeft')?.classList.toggle('text-danger', k.left > 0);
+}
 function renderDossier(c) {
   const d = todayStr();
   const due = dossierToday();
   const late = dossierDelayed();
   const m = S.dos.mark?.items || {};
-  const done = due.filter(i => isDoneToday(i, m)).length;
-  const pct = due.length ? Math.round(done * 100 / due.length) : 0;
+  const k = dosCounts();
   const all = sortItems([...S.dos.items.values()].filter(i => i.active !== false));
   const tm = x => new Date(x).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const card = (i, dueDate, lateDays) => {
+  const row = (i, dueDate, lateDays) => {
     const daily = i.recurrence === 'Daily';
     const x = daily ? (m[i.id] || {}) : (i.done?.[dueDate] || {});
     const rem = daily ? x.remarks : (x.remarks ?? m[`${i.id}@${dueDate}`]?.remarks);
     const isDone = daily ? !!x.done : !!i.done?.[dueDate];
-    return `<div class="dos-item ${isDone ? 'done' : ''} ${lateDays ? 'late' : ''}" data-id="${i.id}" data-due="${dueDate}">
-      <label class="dos-check"><input type="checkbox" class="form-check-input" ${isDone ? 'checked' : ''}></label>
-      <div class="flex-grow-1">
+    return `<div class="dos-row ${isDone ? 'done' : ''} ${lateDays ? 'late' : ''}" data-id="${i.id}" data-due="${dueDate}">
+      <input type="checkbox" class="form-check-input dos-cb" ${isDone ? 'checked' : ''} aria-label="Done">
+      <div class="dos-main">
         <div class="dos-task">${esc(i.task)}</div>
-        <div class="small text-muted">${i.depart ? esc(i.depart) + ' · ' : ''}<span class="chip ${daily ? 'grey' : 'warn'}">${esc(i.recurrence)}</span>
-          ${lateDays ? ` · due ${fmtDate(dueDate)} · <b class="text-danger">${lateDays} day${lateDays > 1 ? 's' : ''} late</b>` : ''}
-          ${linkOk(i.sop) ? ` · <a href="${esc(i.sop)}" target="_blank" rel="noopener"><i class="bi bi-file-earmark-text"></i> SOP</a>` : ''}
-          ${isDone && x.at ? ` · done ${tm(x.at)}` : ''}</div>
-        <input class="form-control form-control-sm mt-1 dos-rem" placeholder="Remarks (optional)" value="${esc(rem || '')}" maxlength="300">
-      </div></div>`;
+        <div class="dos-meta">${i.depart ? `<span>${esc(i.depart)}</span>` : ''}${!daily ? `<span class="chip warn">${esc(i.recurrence)}</span>` : ''}
+          ${lateDays ? `<span>due ${fmtDate(dueDate)}</span><b class="text-danger">${lateDays} day${lateDays > 1 ? 's' : ''} late</b>` : ''}
+          ${linkOk(i.sop) ? `<a href="${esc(i.sop)}" target="_blank" rel="noopener"><i class="bi bi-file-earmark-text"></i> SOP</a>` : ''}
+          <span class="dos-time">${isDone && x.at ? '✔ ' + tm(x.at) : ''}</span></div>
+      </div>
+      <input class="form-control form-control-sm dos-rem" placeholder="Remark…" value="${esc(rem || '')}" maxlength="300">
+    </div>`;
   };
   c.innerHTML = `
-    <div class="page-head"><div><h4>My Dossier</h4><div class="text-muted small">${PAGES.dossier.help}</div></div></div>
-    <div class="stats">
-      <div class="stat"><div class="n">${fmtDate(d)}</div><div class="l">${weekday(d)}${dosOff() === weekday(d) ? ' · weekly off' : ''}</div></div>
-      <div class="stat"><div class="n">${due.length}</div><div class="l">Work today</div></div>
-      <div class="stat"><div class="n text-success">${done}</div><div class="l">Done</div></div>
-      <div class="stat"><div class="n ${due.length - done ? 'text-danger' : ''}">${due.length - done}</div><div class="l">Left today</div></div>
-      <div class="stat"><div class="n ${late.length ? 'text-danger' : ''}">${late.length}</div><div class="l">Delayed</div></div>
+    <div class="dos-head">
+      <div><h4 class="mb-0">My Dossier</h4><div class="text-muted small">${fmtDate(d)} · ${weekday(d)}${dosOff() === weekday(d) ? ' (weekly off)' : ''}</div></div>
+      <div class="dos-kpis">
+        <div><b id="dsDue">${k.due}</b><span>Today</span></div>
+        <div><b id="dsDone" class="text-success">${k.done}</b><span>Done</span></div>
+        <div><b id="dsLeft" class="${k.left ? 'text-danger' : ''}">${k.left}</b><span>Left</span></div>
+        <div><b id="dsLate" class="${k.late ? 'text-danger' : ''}">${k.late}</b><span>Delayed</span></div>
+        <div><b id="dsPct">${k.pct}%</b><span>Progress</span></div>
+      </div>
     </div>
-    ${late.length ? `<h6 class="text-danger"><i class="bi bi-exclamation-triangle"></i> Delayed — not done on the due date (${late.length})</h6>
-      <div class="dos-list mb-3">${late.map(p => card(p.item, p.due, p.late)).join('')}</div>` : ''}
-    <h6>Today's work</h6>
-    <div class="progress mb-2" style="height:8px"><div class="progress-bar bg-success" style="width:${pct}%"></div></div>
-    <div class="dos-list">${due.length ? due.map(i => card(i, d, 0)).join('') : `<div class="empty"><i class="bi bi-cup-hot"></i>No dossier work for today.</div>`}</div>
+    <div class="progress mb-3" style="height:6px"><div class="progress-bar bg-success" id="dsBar" style="width:${k.pct}%"></div></div>
+    ${late.length ? `<div class="dos-box late-box"><div class="dos-box-h text-danger"><i class="bi bi-exclamation-triangle"></i> Delayed — not done on the due date (${late.length})</div>
+      <div class="dos-list">${late.map(p => row(p.item, p.due, p.late)).join('')}</div></div>` : ''}
+    <div class="dos-box"><div class="dos-box-h">Today's work <span class="text-muted fw-normal">(${due.length})</span></div>
+      <div class="dos-list">${due.length ? due.map(i => row(i, d, 0)).join('') : `<div class="empty"><i class="bi bi-cup-hot"></i>No dossier work for today.</div>`}</div></div>
     <details class="mt-3"><summary class="small text-muted">All my dossier work (${all.length})</summary>
       ${table(['Work', 'Department', 'Recurrence', 'When'], all.map(i => [i.task, i.depart || '-', i.recurrence, dossierWhen(i)]), { name: 'my-dossier' })}
     </details>`;
@@ -1632,10 +1646,9 @@ function renderDossier(c) {
       } else {
         await logMark(`${id}@${dueDate}`, { done: false, remarks, task: it.task, recurrence: it.recurrence, due: dueDate, at: null });
       }
-      if (tick && checked) toast('✔ Saved', 'success', 1500);
     } catch (e) { console.error(e); toast(esc(friendlyError(e)), 'danger'); }
   };
-  $$('.dos-list .dos-item').forEach(el => {
+  $$('.dos-list .dos-row').forEach(el => {
     el.querySelector('input[type=checkbox]').onchange = e => { el.classList.toggle('done', e.target.checked); save(el, true); };
     el.querySelector('.dos-rem').onchange = () => save(el, false);
   });
