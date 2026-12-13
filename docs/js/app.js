@@ -1672,7 +1672,7 @@ async function dossierRange(from, to) {
   const rows = []; // detail
   for (let d = from; d <= to; d = addDays(d, 1)) {
     for (const it of items) {
-      if (!dossierDue(it, d, off)) continue;
+      if ((it.startDate && d < it.startDate) || !dossierDue(it, d, off)) continue;
       const x = (it.recurrence === 'Daily' ? marks.get(markId(it.uid, d))?.items?.[it.id] : it.done?.[d]) || {};
       const done = it.recurrence === 'Daily' ? !!x.done : !!it.done?.[d];
       rows.push({ date: d, uid: it.uid, user: S.users.get(it.uid)?.name || it.userName || '?', depart: it.depart || '', task: it.task, recurrence: it.recurrence,
@@ -1689,52 +1689,118 @@ async function dossierRange(from, to) {
 
 async function dosReport(box) {
   const t = todayStr();
-  const f = S.dos.rf || t, to = S.dos.rt || t;
-  box.innerHTML = `<div class="d-flex flex-wrap gap-2 align-items-end mb-3">
-      <div><label class="form-label small mb-0">From</label><input type="date" class="form-control" id="drFrom" value="${f}" max="${t}"></div>
-      <div><label class="form-label small mb-0">To</label><input type="date" class="form-control" id="drTo" value="${to}" max="${t}"></div>
+  const R = S.dos.r ||= { from: t, to: t, group: 'person', who: '', status: 'all' };
+  const presets = [['Today', t, t], ['Yesterday', addDays(t, -1), addDays(t, -1)], ['This week', weekStart(t), t],
+    ['Last week', addDays(weekStart(t), -7), addDays(weekStart(t), -1)], ['This month', monthStart(t), t],
+    ['Last month', monthStart(addDays(monthStart(t), -1)), addDays(monthStart(t), -1)]];
+  box.innerHTML = `<div class="d-flex flex-wrap gap-1 mb-2 no-print">${presets.map(([l, f, e], k) => `<button class="btn btn-sm ${R.from === f && R.to === e ? 'btn-primary' : 'btn-outline-primary'} no-busy" data-pre="${k}">${l}</button>`).join('')}</div>
+    <div class="d-flex flex-wrap gap-2 align-items-end mb-3 no-print">
+      <div><label class="form-label small mb-0">From</label><input type="date" class="form-control" id="drFrom" value="${R.from}" max="${t}"></div>
+      <div><label class="form-label small mb-0">To</label><input type="date" class="form-control" id="drTo" value="${R.to}" max="${t}"></div>
+      <div><label class="form-label small mb-0">Performance by</label><select class="form-select" id="drGroup">
+        ${[['person', 'Person (total)'], ['week', 'Week'], ['month', 'Month'], ['day', 'Day']].map(([v, l]) => `<option value="${v}" ${R.group === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label class="form-label small mb-0">Person</label><select class="form-select" id="drWho"><option value="">Everyone</option>
+        ${activeUsers().map(u => `<option value="${u.id}" ${R.who === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div>
+      <div><label class="form-label small mb-0">Show work</label><select class="form-select" id="drStatus">
+        ${[['all', 'Done + Not done'], ['done', 'Done (TRUE) only'], ['not', 'Not done (FALSE) only']].map(([v, l]) => `<option value="${v}" ${R.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <button class="btn btn-primary no-busy" id="drGo">Show</button>
       <button class="btn btn-success no-busy" id="drXls"><i class="bi bi-file-earmark-excel"></i> Excel</button>
+      <button class="btn btn-danger no-busy" id="drPdf"><i class="bi bi-file-earmark-pdf"></i> PDF</button>
     </div><div id="drOut"><div class="text-muted small">Loading…</div></div>`;
-  let data = null;
-  const load = async () => {
-    S.dos.rf = $('#drFrom').value || t; S.dos.rt = $('#drTo').value || S.dos.rf;
-    if (S.dos.rt < S.dos.rf) [S.dos.rf, S.dos.rt] = [S.dos.rt, S.dos.rf];
-    $('#drOut').innerHTML = '<div class="text-muted small">Loading…</div>';
-    data = await dossierRange(S.dos.rf, S.dos.rt);
-    const tot = data.per.reduce((a, p) => ({ due: a.due + p.due, done: a.done + p.done }), { due: 0, done: 0 });
-    const pc = (a, b) => (b ? Math.round(a * 100 / b) + '%' : '-');
-    const chip = p => ({ html: `<span class="chip ${p >= 90 ? 'ok' : p >= 60 ? 'warn' : 'bad'}">${p}%</span>`, text: p + '%' });
-    $('#drOut').innerHTML = `
-      ${table(['Person', 'Department', 'Work due', 'Done', 'Not done', 'Done %'],
-        data.per.map(p => [p.user, p.dept || '-', p.due, p.done, p.due - p.done, chip(p.due ? Math.round(p.done * 100 / p.due) : 0)]),
-        { nums: [2, 3, 4, 5], foot: ['Total', '', tot.due, tot.done, tot.due - tot.done, pc(tot.done, tot.due)], name: 'dossier-summary' })}
-      <h6 class="mt-3 text-danger">Delayed now — weekly / monthly work still not done (${data.delayed.length})</h6>
-      ${table(['Person', 'Work', 'Recurrence', 'Due date', 'Days late'], data.delayed.map(r => [r.user, r.task, r.recurrence, fmtDate(r.due), { html: `<b class="text-danger">${r.late}</b>`, text: r.late }]), { nums: [4], name: 'dossier-delayed' })}
-      <h6 class="mt-3">Detail</h6>
-      <select class="form-select form-select-sm mb-2" id="drWho" style="max-width:260px"><option value="">Everyone</option>${data.per.map(p => `<option>${esc(p.user)}</option>`).join('')}</select>
-      <div id="drDetail"></div>`;
-    const drawDetail = () => {
-      const who = $('#drWho').value;
-      const list = data.rows.filter(r => !who || r.user === who);
-      $('#drDetail').innerHTML = table(['Date', 'Person', 'Work', 'Recurrence', 'Status', 'Remarks'],
-        list.map(r => [fmtDate(r.date), r.user, r.task, r.recurrence,
-          { html: r.done ? (r.late ? `<span class="chip warn">✔ Done ${r.late} day(s) late</span>` : `<span class="chip ok">✔ Done${r.at ? ' ' + new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span>`) : '<span class="chip bad">✖ Not done</span>', text: r.done ? (r.late ? `Done ${r.late} days late` : 'Done') : 'Not done' },
-          r.remarks || '']), { name: 'dossier-detail' });
-    };
-    $('#drWho').onchange = drawDetail; drawDetail();
+  let view = null;
+  const pc = (a, b) => (b ? Math.round(a * 100 / b) : 0);
+  const periodOf = d => R.group === 'week' ? weekStart(d) : R.group === 'month' ? d.slice(0, 7) : R.group === 'day' ? d : '';
+  const periodLabel = k => R.group === 'week' ? `Week ${fmtDate(k)} – ${fmtDate(addDays(k, 6))}` : R.group === 'month' ? `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}` : R.group === 'day' ? `${fmtDate(k)} (${weekday(k)})` : '';
+  const statusTxt = r => r.done ? (r.late ? `Done ${r.late} day(s) late` : 'Done') : 'Not done';
+  const build = async () => {
+    const data = await dossierRange(R.from, R.to);
+    const rows = data.rows.filter(r => !R.who || r.uid === R.who);
+    const perf = new Map();
+    rows.forEach(r => {
+      const k = periodOf(r.date) + '|' + r.uid;
+      const p = perf.get(k) || { period: periodOf(r.date), user: r.user, dept: S.users.get(r.uid)?.department || '', due: 0, done: 0, onTime: 0, late: 0, lateDays: 0 };
+      p.due++; if (r.done) { p.done++; if (r.late) { p.late++; p.lateDays += r.late; } else p.onTime++; }
+      perf.set(k, p);
+    });
+    const perfRows = [...perf.values()].sort((a, b) => a.period.localeCompare(b.period) || a.user.localeCompare(b.user));
+    const detail = rows.filter(r => R.status === 'all' || (R.status === 'done' ? r.done : !r.done));
+    const delayed = data.delayed.filter(r => !R.who || r.user === S.users.get(R.who)?.name);
+    return { perfRows, detail, delayed, tot: perfRows.reduce((a, p) => ({ due: a.due + p.due, done: a.done + p.done, late: a.late + p.late }), { due: 0, done: 0, late: 0 }) };
   };
-  $('#drGo').onclick = () => load().catch(e => toast(esc(friendlyError(e)), 'danger'));
+  const title = () => `Dossier report: ${fmtDate(R.from)}${R.to !== R.from ? ' to ' + fmtDate(R.to) : ''}${R.who ? ' · ' + (S.users.get(R.who)?.name || '') : ''}`;
+  const perfHead = () => [...(R.group !== 'person' ? [{ week: 'Week', month: 'Month', day: 'Day' }[R.group]] : []), 'Person', 'Department', 'Work due', 'Done', 'Not done', 'Done on time', 'Done late', 'Done %'];
+  const perfVals = p => [...(R.group !== 'person' ? [periodLabel(p.period)] : []), p.user, p.dept || '-', p.due, p.done, p.due - p.done, p.onTime, p.late, pc(p.done, p.due)];
+  const draw = async () => {
+    Object.assign(R, { from: $('#drFrom').value || t, to: $('#drTo').value || t, group: $('#drGroup').value, who: $('#drWho').value, status: $('#drStatus').value });
+    if (R.to < R.from) [R.from, R.to] = [R.to, R.from];
+    $('#drOut').innerHTML = '<div class="text-muted small">Loading…</div>';
+    view = await build();
+    const { perfRows, detail, delayed, tot } = view;
+    const chip = p => ({ html: `<span class="chip ${p >= 90 ? 'ok' : p >= 60 ? 'warn' : 'bad'}">${p}%</span>`, text: p + '%' });
+    const H = perfHead(); const ncols = H.length;
+    $('#drOut').innerHTML = `
+      <div class="stats">
+        <div class="stat"><div class="n">${tot.due}</div><div class="l">Work due</div></div>
+        <div class="stat"><div class="n text-success">${tot.done}</div><div class="l">Done (TRUE)</div></div>
+        <div class="stat"><div class="n text-danger">${tot.due - tot.done}</div><div class="l">Not done (FALSE)</div></div>
+        <div class="stat"><div class="n">${pc(tot.done, tot.due)}%</div><div class="l">Performance</div></div>
+        <div class="stat"><div class="n ${delayed.length ? 'text-danger' : ''}">${delayed.length}</div><div class="l">Delayed now</div></div>
+      </div>
+      <h6>Performance${R.group !== 'person' ? ' by ' + R.group : ''}</h6>
+      ${table(H, perfRows.map(p => { const v = perfVals(p); v[ncols - 1] = chip(v[ncols - 1]); return v; }),
+        { nums: H.map((_, i) => i).slice(ncols - 6), foot: [...(R.group !== 'person' ? [''] : []), 'Total', '', tot.due, tot.done, tot.due - tot.done, '', tot.late, pc(tot.done, tot.due) + '%'], name: 'dossier-performance' })}
+      <h6 class="mt-3 text-danger">Delayed now — weekly / monthly work still not done (${delayed.length})</h6>
+      ${table(['Person', 'Work', 'Recurrence', 'Due date', 'Days late'], delayed.map(r => [r.user, r.task, r.recurrence, fmtDate(r.due), { html: `<b class="text-danger">${r.late}</b>`, text: r.late }]), { nums: [4], name: 'dossier-delayed' })}
+      <h6 class="mt-3">Work detail — ${{ all: 'Done + Not done', done: 'Done (TRUE) only', not: 'Not done (FALSE) only' }[R.status]} (${detail.length})</h6>
+      ${table(['Date', 'Person', 'Work', 'Recurrence', 'Status', 'Remarks'], detail.map(r => [fmtDate(r.date), r.user, r.task, r.recurrence,
+        { html: r.done ? (r.late ? `<span class="chip warn">✔ ${statusTxt(r)}</span>` : `<span class="chip ok">✔ Done${r.at ? ' ' + new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span>`) : '<span class="chip bad">✖ Not done</span>', text: statusTxt(r) },
+        r.remarks || '']), { name: 'dossier-detail' })}`;
+    $$('[data-pre]').forEach(b => b.className = `btn btn-sm ${presets[b.dataset.pre][1] === R.from && presets[b.dataset.pre][2] === R.to ? 'btn-primary' : 'btn-outline-primary'} no-busy`);
+  };
+  const go = () => draw().catch(e => { console.error(e); toast(esc(friendlyError(e)), 'danger'); });
+  $$('[data-pre]').forEach(b => b.onclick = () => { const [, f, e] = presets[b.dataset.pre]; $('#drFrom').value = f; $('#drTo').value = e; go(); });
+  $('#drGo').onclick = go;
+  ['#drGroup', '#drWho', '#drStatus'].forEach(id => $(id).onchange = go);
   $('#drXls').onclick = async () => {
-    if (!data) return;
+    if (!view) return;
     const XLSX = await ensureXLSX();
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.per.map(p => ({ Person: p.user, Department: p.dept, 'Work due': p.due, Done: p.done, 'Not done': p.due - p.done, 'Done %': p.due ? Math.round(p.done * 100 / p.due) : 0 }))), 'Summary');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.rows.map(r => ({ Date: fmtDate(r.date), Person: r.user, Department: r.depart, Work: r.task, Recurrence: r.recurrence, Status: r.done ? (r.late ? `Done ${r.late} days late` : 'Done') : 'Not done', 'Done at': r.at ? new Date(r.at).toLocaleTimeString() : '', Remarks: r.remarks }))), 'Detail');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.delayed.length ? data.delayed.map(r => ({ Person: r.user, Work: r.task, Recurrence: r.recurrence, 'Due date': fmtDate(r.due), 'Days late': r.late })) : [{ Person: 'No delayed work' }]), 'Delayed');
-    XLSX.writeFile(wb, `Dossier-${S.dos.rf}${S.dos.rt !== S.dos.rf ? '_to_' + S.dos.rt : ''}.xlsx`);
+    const H = perfHead();
+    const perf = view.perfRows.map(p => Object.fromEntries(perfVals(p).map((v, i) => [H[i], i === H.length - 1 ? v + '%' : v])));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(perf.length ? perf : [{ Person: 'No data' }]), 'Performance');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(view.detail.length ? view.detail.map(r => ({ Date: fmtDate(r.date), Person: r.user, Department: r.depart, Work: r.task, Recurrence: r.recurrence, Status: r.done ? 'TRUE' : 'FALSE', Detail: statusTxt(r), 'Done at': r.at ? new Date(r.at).toLocaleTimeString() : '', Remarks: r.remarks })) : [{ Date: 'No data' }]), 'Detail');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(view.delayed.length ? view.delayed.map(r => ({ Person: r.user, Work: r.task, Recurrence: r.recurrence, 'Due date': fmtDate(r.due), 'Days late': r.late })) : [{ Person: 'No delayed work' }]), 'Delayed');
+    XLSX.writeFile(wb, `Dossier-${R.from}${R.to !== R.from ? '_to_' + R.to : ''}.xlsx`);
   };
-  await load();
+  $('#drPdf').onclick = () => {
+    if (!view) return;
+    const w = window.open('', '_blank');
+    if (!w) return toast('Please allow pop-ups for this site, then click PDF again.', 'warning', 6000);
+    const H = perfHead();
+    const tbl = (head, rows, cls = []) => `<table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map(r => `<tr>${r.map((v, i) => `<td class="${cls[i] || ''}">${v}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${head.length}">No data</td></tr>`}</tbody></table>`;
+    const { tot } = view;
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title())}</title><style>
+      body{font-family:Segoe UI,Arial,sans-serif;font-size:12px;color:#1f2937;margin:18px}
+      h1{font-size:18px;color:#1f4e8c;margin:0 0 2px} h2{font-size:14px;color:#1f4e8c;margin:16px 0 6px}
+      .sub{color:#666;margin-bottom:10px} .kpi{display:flex;gap:10px;margin:8px 0 4px} .kpi div{border:1px solid #d8dee9;border-radius:6px;padding:6px 10px} .kpi b{font-size:16px;display:block}
+      table{border-collapse:collapse;width:100%;margin-bottom:6px} th{background:#1f4e8c;color:#fff;text-align:left} th,td{border:1px solid #d8dee9;padding:4px 6px;vertical-align:top}
+      tr{page-break-inside:avoid} .ok{color:#1f9d55;font-weight:600} .bad{color:#c53030;font-weight:600} .warn{color:#b7791f;font-weight:600}
+      @page{size:A4;margin:12mm} .noprint{margin-bottom:10px} @media print{.noprint{display:none}}
+    </style></head><body>
+      <div class="noprint"><button onclick="window.print()">Save as PDF / Print</button></div>
+      <h1>${esc(title())}</h1><div class="sub">Printed ${esc(new Date().toLocaleString('en-GB'))} by ${esc(S.me.name)}</div>
+      <div class="kpi"><div>Work due<b>${tot.due}</b></div><div>Done (TRUE)<b class="ok">${tot.done}</b></div><div>Not done (FALSE)<b class="bad">${tot.due - tot.done}</b></div><div>Performance<b>${pc(tot.done, tot.due)}%</b></div><div>Delayed now<b class="bad">${view.delayed.length}</b></div></div>
+      <h2>Performance${R.group !== 'person' ? ' by ' + R.group : ''}</h2>
+      ${tbl(H, view.perfRows.map(p => perfVals(p).map((v, i) => i === H.length - 1 ? `<span class="${v >= 90 ? 'ok' : v >= 60 ? 'warn' : 'bad'}">${v}%</span>` : esc(v))))}
+      <h2>Delayed now — weekly / monthly work still not done (${view.delayed.length})</h2>
+      ${tbl(['Person', 'Work', 'Recurrence', 'Due date', 'Days late'], view.delayed.map(r => [esc(r.user), esc(r.task), esc(r.recurrence), fmtDate(r.due), `<span class="bad">${r.late}</span>`]))}
+      <h2>Work detail — ${{ all: 'Done + Not done', done: 'Done (TRUE) only', not: 'Not done (FALSE) only' }[R.status]} (${view.detail.length})</h2>
+      ${tbl(['Date', 'Person', 'Work', 'Recurrence', 'Status', 'Remarks'], view.detail.map(r => [fmtDate(r.date), esc(r.user), esc(r.task), esc(r.recurrence),
+        `<span class="${r.done ? (r.late ? 'warn' : 'ok') : 'bad'}">${r.done ? '✔ ' : '✖ '}${esc(statusTxt(r))}</span>`, esc(r.remarks)]))}
+      <script>setTimeout(function(){window.print()},400)<\/script></body></html>`);
+    w.document.close();
+  };
+  await draw();
 }
 
 const ITEM_COLS = ['Username', 'Department', 'Work', 'Recurrence', 'Day (Weekly)', 'Date', 'Date 2 (Fortnightly)', 'Start month (Quarterly / Half-yearly / Yearly)', 'SOP link', 'Active'];
