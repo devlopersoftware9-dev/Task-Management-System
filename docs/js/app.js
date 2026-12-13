@@ -1654,9 +1654,9 @@ function renderDossierAdmin(c) {
   const tab = S.dos.tab;
   c.innerHTML = `
     <div class="page-head"><div><h4>Dossier Setup</h4>
-      <div class="text-muted small">Set each person's fixed work once (daily, weekly, fortnightly, monthly…). Every day they see only that day's work and tick it. A report is emailed every night.</div></div></div>
+      <div class="text-muted small">Set each person's fixed work once (daily, weekly, fortnightly, monthly…). Every day they see only that day's work and tick it.</div></div></div>
     <ul class="nav nav-pills mb-3 gap-1">
-      ${[['report', 'Daily report'], ['items', 'Work list'], ['settings', 'Email & settings']].map(([k, l]) => `<li class="nav-item"><a class="nav-link ${k === tab ? 'active' : ''}" href="#" data-tab="${k}">${l}</a></li>`).join('')}
+      ${[['report', 'Daily report'], ['items', 'Work list'], ['settings', 'Settings']].map(([k, l]) => `<li class="nav-item"><a class="nav-link ${k === tab ? 'active' : ''}" href="#" data-tab="${k}">${l}</a></li>`).join('')}
     </ul>
     <div id="dosBody"><div class="text-muted small">Loading…</div></div>`;
   $$('[data-tab]').forEach(a => a.onclick = e => { e.preventDefault(); S.dos.tab = a.dataset.tab; renderDossierAdmin(c); });
@@ -1903,30 +1903,15 @@ async function dosItems(box) {
 }
 
 async function dosSettings(box) {
-  const st = S.dos.settings || {};
-  const last = st.lastSent;
-  box.innerHTML = `<div class="row g-3"><div class="col-lg-7"><div class="action-box bg-white">
-    <form id="dsForm">
-      <label class="form-label mb-0"><b>Daily report email(s)</b></label>
-      <div class="small text-muted mb-1">One email per line (or separated by commas). Every night they get the day's report: who did which work, what is not done, and remarks.</div>
-      <textarea class="form-control mb-3" name="emails" rows="3" placeholder="boss@gmail.com">${esc((st.emails || []).join('\n'))}</textarea>
+  box.innerHTML = `<div class="action-box bg-white" style="max-width:520px"><form id="dsForm">
       <label class="form-label mb-0"><b>Weekly off day</b></label>
       <div class="small text-muted mb-1">Daily work does not show on this day. Weekly/monthly work that falls on it shows one day earlier.</div>
       <select class="form-select mb-3" name="offDay" style="max-width:200px">${[['', 'None'], ...DAYS.map(d => [d, d])].map(([v, l]) => `<option value="${v}" ${v === dosOff() ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <button class="btn btn-primary" type="submit">Save settings</button>
-    </form></div></div>
-    <div class="col-lg-5"><div class="action-box bg-white small">
-      <h6><i class="bi bi-envelope"></i> Email status</h6>
-      <div>Sent every night at about <b>11:30 PM</b> (Pakistan time).</div>
-      <div class="mt-1">Last sent: <b>${last?.date ? esc(fmtDate(last.date)) + ' to ' + esc((last.to || []).join(', ')) : 'not yet'}</b>${last?.at ? ` <span class="text-muted">(${esc(dt(last.at))})</span>` : ''}</div>
-      ${last?.error ? `<div class="text-danger mt-1">Last error: ${esc(last.error)}</div>` : ''}
-    </div></div></div>`;
+    </form></div>`;
   $('#dsForm').onsubmit = async e => {
     e.preventDefault();
     const f = readForm(e.target);
-    const emails = f.emails.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
-    const badE = emails.filter(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
-    if (badE.length) return toast('Not a valid email: ' + esc(badE.join(', ')), 'warning');
-    await busy(e.target.querySelector('[type=submit]'), () => setDoc(doc(db, 'settings', 'dossier'), { emails, offDay: f.offDay, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true })).catch(() => {});
+    await busy(e.target.querySelector('[type=submit]'), () => setDoc(doc(db, 'settings', 'dossier'), { offDay: f.offDay, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true })).catch(() => {});
   };
 }
