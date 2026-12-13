@@ -2,15 +2,16 @@
 // Dates are handled as local "YYYY-MM-DD" strings.
 
 export const ROLES = {
-  superadmin: { label: 'Super Admin', perms: { assign: true, reports: true, viewAll: true } },
-  admin: { label: 'Admin (Assigner)', perms: { assign: true, reports: true, viewAll: false } },
-  user: { label: 'Assignee', perms: { assign: false, reports: false, viewAll: false } },
+  superadmin: { label: 'Super Admin', perms: { assign: true, reports: true, viewAll: true, backup: true } },
+  admin: { label: 'Admin (Assigner)', perms: { assign: true, reports: true, viewAll: false, backup: false } },
+  user: { label: 'Assignee', perms: { assign: false, reports: false, viewAll: false, backup: false } },
 };
 
 export const PERM_LABELS = {
   assign: 'Can assign tasks',
   reports: 'Can view reports',
   viewAll: 'Can view all users\' tasks',
+  backup: 'Can backup & archive data (Excel export, remove old completed tasks)',
 };
 
 export function pad(n) { return String(n).padStart(2, '0'); }
@@ -64,10 +65,17 @@ export function slug(name) {
 }
 
 export function effectivePerms(user) {
-  if (!user) return { assign: false, reports: false, viewAll: false };
+  if (!user) return { assign: false, reports: false, viewAll: false, backup: false };
   const base = (ROLES[user.role] || ROLES.user).perms;
   if (user.role === 'superadmin') return { ...base };
   return { ...base, ...(user.perms || {}) };
+}
+
+export function addMonths(s, n) {
+  const [y, m, d] = dateStr(s).split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1 + n, 1));
+  const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(Math.min(d, last))}`;
 }
 
 // Task metrics -------------------------------------------------------------

@@ -12,8 +12,8 @@ import { firebaseConfig, EMAIL_DOMAIN, APP_TITLE } from './firebase-config.js?v=
 import {
   ROLES, PERM_LABELS, effectivePerms, todayStr, dateStr, fmtDate, addDays, daysBetween, slug,
   taskMetrics, groupReport, trend, lastWeeks, lastMonths, pendingAgeing, AGE_BUCKETS, toCSV, searchMatch,
-  weekStart, weekEnd, monthStart, monthEnd,
-} from './logic.js?v=3';
+  weekStart, weekEnd, monthStart, monthEnd, addMonths,
+} from './logic.js?v=4';
 
 // ---------------------------------------------------------------- helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -32,7 +32,7 @@ function toast(msg, type = 'primary', ms = 4000) {
   return el;
 }
 
-function askConfirm(html, yes = 'Haan') {
+function askConfirm(html, yes = 'Yes') {
   return new Promise(res => {
     const m = bootstrap.Modal.getOrCreateInstance('#confirmModal');
     $('#confirmText').innerHTML = html;
@@ -316,6 +316,7 @@ const PAGES = {
   completed: { label: 'Completed', short: 'Done', icon: 'check2-circle', ok: () => true, newOnly: true },
   reports: { label: 'Reports', short: 'Reports', icon: 'bar-chart-line', ok: () => S.perms.reports },
   users: { label: 'Users & Access', short: 'Users', icon: 'people', ok: () => S.me?.role === 'superadmin' },
+  backup: { label: 'Backup & Archive', short: 'Backup', icon: 'archive', ok: () => !!S.perms.backup },
   profile: { label: 'Profile', short: 'Profile', icon: 'person', ok: () => true, hidden: true },
 };
 const currentPage = () => { const p = location.hash.replace('#', '').split('/')[0]; return PAGES[p]?.ok() ? p : 'inbox'; };
@@ -338,6 +339,9 @@ function renderNav() {
   // mobile: one small badge — blue "new" count if any, otherwise pending count
   const badgeShort = p => { const b = badge(p); const m = b.match(/<span[^>]*bg-primary[^>]*>(\d+) new<\/span>/);
     return m ? `<span class="badge rounded-pill bg-primary">${m[1]}</span>` : b; };
+  const extra = $('#menuExtra');
+  if (extra) extra.innerHTML = items.filter(([k]) => ['users', 'backup', 'reports'].includes(k))
+    .map(([k, p]) => `<li><a class="dropdown-item" href="#${k}"><i class="bi bi-${p.icon}"></i> ${p.label}</a></li>`).join('');
   $('#bottomnav').innerHTML = bItems.map(([k, p]) => `<a href="#${k}" class="${k === cur ? 'active' : ''}"><i class="bi bi-${p.icon}"></i>${p.short}${badgeShort(p)}</a>`).join('');
 }
 
@@ -350,11 +354,11 @@ function renderPage(fresh) {
   const p = currentPage();
   const c = $('#content');
   // keep typing focus/scroll when live data refreshes
-  if (!fresh && ['reports', 'profile', 'completed'].includes(p)) return;
+  if (!fresh && ['reports', 'profile', 'completed', 'backup'].includes(p)) return;
   if (!fresh && p === 'users' && $('#modal').classList.contains('show')) return;
   const y = window.scrollY;
   ({ inbox: () => renderTaskPage(c, 'inbox'), assigned: () => renderTaskPage(c, 'assigned'), all: () => renderTaskPage(c, 'all'),
-    completed: () => renderCompleted(c), reports: () => renderReports(c), users: () => renderUsers(c), profile: () => renderProfile(c) })[p]();
+    completed: () => renderCompleted(c), reports: () => renderReports(c), users: () => renderUsers(c), backup: () => renderBackup(c), profile: () => renderProfile(c) })[p]();
   if (!fresh) window.scrollTo(0, y);
 }
 
@@ -1127,7 +1131,7 @@ function renderUsers(c) {
       <td data-label="Username">${esc(u.username)}</td>
       <td data-label="Role">${esc(ROLES[u.role]?.label || u.role)}</td>
       <td data-label="Department">${esc(u.department || '-')}</td>
-      <td data-label="Access">${Object.keys(PERM_LABELS).filter(k => p[k]).map(k => `<span class="chip">${{ assign: 'Assign', reports: 'Reports', viewAll: 'View all' }[k]}</span>`).join(' ') || '<span class="chip grey">Own tasks only</span>'}</td>
+      <td data-label="Access">${Object.keys(PERM_LABELS).filter(k => p[k]).map(k => `<span class="chip">${{ assign: 'Assign', reports: 'Reports', viewAll: 'View all', backup: 'Backup' }[k]}</span>`).join(' ') || '<span class="chip grey">Own tasks only</span>'}</td>
       <td data-label="Pending" class="num">${pendingOf(u.id)}</td>
       <td data-label="Status">${u.active === false ? '<span class="chip bad">Disabled</span>' : '<span class="chip ok">Active</span>'}</td>
       <td data-label=""><div class="btn-group btn-group-sm">
@@ -1273,5 +1277,257 @@ function renderProfile(c) {
       await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, f.cur));
       await updatePassword(user, f.np);
     }, '✔ Changed').then(() => e.target.reset()).catch(() => {});
+  };
+}
+
+
+// ---------------------------------------------------------------- backup & archive
+// SheetJS is loaded only when needed, with several CDNs in case one is blocked.
+let xlsxLoading = null;
+function ensureXLSX() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  const urls = ['https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
+    'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
+    'https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js'];
+  xlsxLoading ||= (async () => {
+    for (const u of urls) {
+      try {
+        await new Promise((ok, bad) => { const sc = document.createElement('script'); sc.src = u; sc.onload = ok; sc.onerror = bad; document.head.appendChild(sc); setTimeout(bad, 15000); });
+        if (window.XLSX) return window.XLSX;
+      } catch (e) { /* try next */ }
+    }
+    xlsxLoading = null;
+    throw new Error('Excel library could not load. Check your internet and try again.');
+  })();
+  return xlsxLoading;
+}
+const ms = v => (v?.toMillis ? v.toMillis() : typeof v === 'number' ? v : v?.seconds ? v.seconds * 1000 : null);
+const dt = v => { const m = ms(v); return m ? new Date(m).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; };
+const cut = v => { const x = String(v ?? ''); return x.length > 32000 ? x.slice(0, 32000) + '…' : x; };
+const HIST_LABEL = { created: 'Assigned', update: 'Update', done: 'Completed', comment: 'Assigner remark', reopen: 'Reopened', edit: 'Edited', transfer: 'Transferred' };
+
+async function loadAllTasks() {
+  const snap = await getDocs(collection(db, 'tasks'));
+  return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.taskNo).localeCompare(String(b.taskNo), undefined, { numeric: true }));
+}
+
+function buildWorkbook(XLSX, tasks, title) {
+  const today = todayStr();
+  const taskRows = tasks.map(t => {
+    const m = taskMetrics(t, today);
+    const files = (t.history || []).flatMap(h => h.files || []);
+    return {
+      'Task No': t.taskNo, Title: cut(t.title), Description: cut(t.description), Priority: PRIORITY[t.priority]?.[0] || t.priority || '',
+      Status: t.status === 'done' ? 'Completed' : 'Pending', Assigner: t.assignerName, Assignee: t.assigneeName, Department: t.assigneeDept || '',
+      'Assigned on': fmtDate(t.createdDate), 'First target date': t.initialDue ? fmtDate(t.initialDue) : '', 'Current target date': t.currentDue ? fmtDate(t.currentDue) : '',
+      'Target date changed (times)': m.dueChanges, Updates: m.updates, 'Last remarks': cut(t.lastRemarks),
+      'Completed on': t.completedDate ? fmtDate(t.completedDate) : '', 'Days taken': m.daysTaken ?? '', 'Pending days': m.pendingDays ?? '',
+      'Overdue days': m.overdueDays || '', Attachments: files.length || '',
+    };
+  });
+  const histRows = [], dateRows = [];
+  tasks.forEach(t => (t.history || []).forEach((h, i) => {
+    histRows.push({ 'Task No': t.taskNo, Title: cut(t.title), '#': i + 1, Type: HIST_LABEL[h.type] || h.type, By: h.byName || '', 'Date & time': dt(h.at),
+      'Target date': h.dueDate ? fmtDate(h.dueDate) : '', 'Previous target': h.prevDue ? fmtDate(h.prevDue) : '', Remarks: cut(h.remarks),
+      Attachments: (h.files || []).map(f => f.name).join(', ') });
+    if (h.type === 'update' && h.dueDate && h.dueDate !== h.prevDue)
+      dateRows.push({ 'Task No': t.taskNo, Title: cut(t.title), Assignee: t.assigneeName, 'Given on': dt(h.at),
+        'Old date': h.prevDue ? fmtDate(h.prevDue) : '(first date)', 'New date': fmtDate(h.dueDate), Remarks: cut(h.remarks) });
+  }));
+  const userRows = [...S.users.values()].map(u => {
+    const p = effectivePerms(u);
+    return { Name: u.name, Username: u.username, Role: ROLES[u.role]?.label || u.role, Department: u.department || '', Designation: u.designation || '',
+      Status: u.active === false ? 'Disabled' : 'Active', Access: Object.keys(PERM_LABELS).filter(k => p[k]).join(', ') };
+  });
+  const wb = XLSX.utils.book_new();
+  const add = (name, rows, empty) => {
+    const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [empty]);
+    const keys = Object.keys(rows[0] || empty);
+    ws['!cols'] = keys.map(k => ({ wch: Math.min(50, Math.max(k.length, ...rows.slice(0, 200).map(r => String(r[k] ?? '').length)) + 2) }));
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  };
+  add('Tasks', taskRows, { 'Task No': 'No tasks' });
+  add('Updates', histRows, { 'Task No': 'No updates' });
+  add('Target date changes', dateRows, { 'Task No': 'No date changes' });
+  add('Users', userRows, { Name: 'No users' });
+  add('Info', [{ Item: 'Backup', Value: title }, { Item: 'Exported on', Value: new Date().toLocaleString('en-GB') }, { Item: 'Exported by', Value: S.me.name },
+    { Item: 'Tasks', Value: tasks.length }, { Item: 'Updates', Value: histRows.length }], { Item: '', Value: '' });
+  return wb;
+}
+
+function saveBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function plainTask(t) {
+  const o = {};
+  for (const [k, v] of Object.entries(t)) o[k] = v?.toMillis ? v.toMillis() : v;
+  return o;
+}
+async function loadFilesOf(tasks, progress) {
+  const ids = [...new Set(tasks.flatMap(t => (t.history || []).flatMap(h => (h.files || []).map(f => f.id))))];
+  const out = [];
+  for (let i = 0; i < ids.length; i += 10) {
+    const part = await Promise.all(ids.slice(i, i + 10).map(id => getDoc(doc(db, 'files', id)).then(d => d.exists() ? { id, ...d.data() } : null).catch(() => null)));
+    part.forEach(f => f && out.push({ id: f.id, taskId: f.taskId, name: f.name, type: f.type, size: f.size, byName: f.byName, at: ms(f.at), data: f.data }));
+    progress?.(Math.min(ids.length, i + 10), ids.length);
+  }
+  return { ids, files: out };
+}
+function attachmentsFile(tasks, files, kind, extra = {}) {
+  return new Blob([JSON.stringify({ app: 'Task Management System', kind, exportedAt: new Date().toISOString(), by: S.me.name, ...extra,
+    tasks: tasks.map(plainTask), files })], { type: 'application/json' });
+}
+
+function renderBackup(c) {
+  const before = addMonths(todayStr(), -6);
+  c.innerHTML = `
+    <div class="page-head"><div><h4>Backup &amp; Archive</h4>
+      <div class="text-muted small">Keep a copy of your data in Excel, and remove old completed tasks so the app stays fast and the free database does not fill up.</div></div></div>
+    <div class="row g-3">
+      <div class="col-lg-6"><div class="action-box bg-white h-100">
+        <h6><i class="bi bi-file-earmark-excel text-success"></i> 1. Full backup (nothing is deleted)</h6>
+        <p class="small text-muted mb-2">One Excel file with every task (pending and completed), every update and remark, all target date changes, and the users list.</p>
+        <button class="btn btn-success mb-2 no-busy" id="bkExcel"><i class="bi bi-download"></i> Download Excel backup</button>
+        <p class="small text-muted mb-1">Attachments (pictures, PDFs) cannot go inside Excel. To keep them too, also download this file:</p>
+        <button class="btn btn-outline-secondary btn-sm no-busy" id="bkFiles"><i class="bi bi-paperclip"></i> Download attachments file</button>
+        <div class="small mt-2" id="bkMsg"></div>
+      </div></div>
+      <div class="col-lg-6"><div class="action-box bg-white h-100">
+        <h6><i class="bi bi-archive text-primary"></i> 2. Archive old completed tasks</h6>
+        <p class="small text-muted mb-2">Completed tasks finished <b>before</b> the date below are first downloaded (Excel + attachments file), then removed from the database.
+          <b>Pending tasks are never removed.</b> Do this every 6 months, or whenever you like.</p>
+        <label class="form-label small mb-1">Completed before</label>
+        <div class="d-flex gap-2 mb-2"><input type="date" class="form-control" id="arBefore" value="${before}" max="${todayStr()}" style="max-width:200px">
+          <button class="btn btn-outline-primary no-busy" id="arCheck">Check</button></div>
+        <div class="small mb-2" id="arInfo"></div>
+        <button class="btn btn-danger no-busy d-none" id="arRun"></button>
+      </div></div>
+      <div class="col-lg-6"><div class="action-box bg-white h-100">
+        <h6><i class="bi bi-folder2-open"></i> 3. Open an attachments / archive file</h6>
+        <p class="small text-muted mb-2">Choose a file you downloaded above (.json) to see its tasks and open its attachments. Nothing is uploaded.</p>
+        <input type="file" class="form-control" id="arOpen" accept=".json,application/json">
+        <div id="arView" class="mt-2"></div>
+      </div></div>
+      <div class="col-lg-6"><div class="action-box bg-white h-100">
+        <h6><i class="bi bi-clock-history"></i> Archive history</h6>
+        <div id="arLog" class="small text-muted">Loading…</div>
+      </div></div>
+    </div>`;
+
+  const msg = (el, html) => { $(el).innerHTML = html; };
+  const spin = t => `<span class="spinner-border spinner-border-sm"></span> ${t}`;
+  const lock = (btn, on, text) => { if (on) { btn.dataset.old = btn.innerHTML; btn.disabled = true; btn.innerHTML = spin(text); } else { btn.disabled = false; btn.innerHTML = btn.dataset.old; } };
+
+  getDoc(doc(db, 'settings', 'archiveLog')).then(d => {
+    const items = (d.exists() ? d.data().items || [] : []).slice().reverse();
+    $('#arLog').innerHTML = items.length ? `<table class="table table-sm mb-0"><thead><tr><th>Done on</th><th>By</th><th>Completed before</th><th class="num">Tasks</th></tr></thead><tbody>
+      ${items.map(i => `<tr><td>${esc(dt(i.at))}</td><td>${esc(i.byName)}</td><td>${esc(fmtDate(i.before))}</td><td class="num">${i.count}</td></tr>`).join('')}</tbody></table>`
+      : 'No archive done yet.';
+  }).catch(() => { $('#arLog').textContent = 'No archive done yet.'; });
+
+  $('#bkExcel').onclick = async e => {
+    const b = e.currentTarget; lock(b, true, 'Preparing…');
+    try {
+      const [XLSX, tasks] = await Promise.all([ensureXLSX(), loadAllTasks()]);
+      XLSX.writeFile(buildWorkbook(XLSX, tasks, 'Full backup'), `Tasks-Backup-${todayStr()}.xlsx`, { compression: true });
+      msg('#bkMsg', `<span class="text-success">✔ Downloaded: ${tasks.length} tasks.</span>`);
+    } catch (err) { console.error(err); toast(esc(err.code ? friendlyError(err) : err.message), 'danger', 7000); }
+    lock(b, false);
+  };
+  $('#bkFiles').onclick = async e => {
+    const b = e.currentTarget; lock(b, true, 'Preparing…');
+    try {
+      const tasks = await loadAllTasks();
+      const { files } = await loadFilesOf(tasks, (n, all) => { b.innerHTML = spin(`Attachments ${n}/${all}…`); });
+      saveBlob(attachmentsFile(tasks, files, 'backup'), `Tasks-Attachments-${todayStr()}.json`);
+      msg('#bkMsg', `<span class="text-success">✔ Downloaded: ${files.length} attachments.</span>`);
+    } catch (err) { console.error(err); toast(esc(err.code ? friendlyError(err) : err.message), 'danger', 7000); }
+    lock(b, false);
+  };
+
+  let picked = [];
+  const runBtn = $('#arRun');
+  $('#arBefore').onchange = () => { show(runBtn, false); msg('#arInfo', ''); };
+  $('#arCheck').onclick = async e => {
+    const b = e.currentTarget; const d = $('#arBefore').value;
+    if (!d) return toast('Please choose a date.', 'warning');
+    lock(b, true, 'Checking…');
+    try {
+      const done = (await getDocs(query(collection(db, 'tasks'), where('status', '==', 'done')))).docs.map(x => ({ id: x.id, ...x.data() }));
+      picked = done.filter(t => t.completedDate && t.completedDate < d);
+      const nFiles = picked.reduce((n, t) => n + (t.history || []).flatMap(h => h.files || []).length, 0);
+      msg('#arInfo', picked.length
+        ? `<b>${picked.length}</b> completed task(s) finished before <b>${fmtDate(d)}</b>, with ${nFiles} attachment(s). ${done.length - picked.length} newer completed task(s) will stay.`
+        : `No completed tasks finished before <b>${fmtDate(d)}</b>. Nothing to archive.`);
+      runBtn.innerHTML = `<i class="bi bi-archive"></i> Download &amp; remove ${picked.length} task(s)`;
+      show(runBtn, picked.length > 0);
+    } catch (err) { console.error(err); toast(esc(friendlyError(err)), 'danger', 7000); }
+    lock(b, false);
+  };
+  runBtn.onclick = async () => {
+    const d = $('#arBefore').value;
+    if (!picked.length) return;
+    lock(runBtn, true, 'Downloading…');
+    let fileIds = [];
+    try {
+      const XLSX = await ensureXLSX();
+      const tag = `before-${d}`;
+      XLSX.writeFile(buildWorkbook(XLSX, picked, `Archive: completed before ${fmtDate(d)}`), `Tasks-Archive-${tag}.xlsx`, { compression: true });
+      const r = await loadFilesOf(picked, (n, all) => { runBtn.innerHTML = spin(`Attachments ${n}/${all}…`); });
+      fileIds = r.ids;
+      saveBlob(attachmentsFile(picked, r.files, 'archive', { before: d }), `Tasks-Archive-${tag}.json`);
+    } catch (err) { console.error(err); toast(esc(err.code ? friendlyError(err) : err.message), 'danger', 7000); lock(runBtn, false); return; }
+    lock(runBtn, false);
+    const ok = await askConfirm(`Two files were downloaded: <b>Tasks-Archive-before-${esc(d)}.xlsx</b> and <b>.json</b> (attachments).<br><br>
+      Please check they are in your Downloads folder and keep them safe (e.g. Google Drive).<br><br>
+      Now remove <b>${picked.length}</b> completed task(s) and ${fileIds.length} attachment(s) from the database? <b>This cannot be undone.</b>`, 'Remove from database');
+    if (!ok) return toast('Nothing was removed.', 'secondary');
+    lock(runBtn, true, 'Removing…');
+    try {
+      const refs = [...picked.map(t => doc(db, 'tasks', t.id)), ...fileIds.map(id => doc(db, 'files', id))];
+      for (let i = 0; i < refs.length; i += 400) {
+        const b = writeBatch(db);
+        refs.slice(i, i + 400).forEach(r => b.delete(r));
+        await b.commit();
+        runBtn.innerHTML = spin(`Removing ${Math.min(refs.length, i + 400)}/${refs.length}…`);
+      }
+      await setDoc(doc(db, 'settings', 'archiveLog'), { items: arrayUnion({ at: Date.now(), by: S.uid, byName: S.me.name, before: d, count: picked.length, files: fileIds.length }) }, { merge: true });
+      picked.forEach(t => S.completed?.delete(t.id));
+      toast(`✔ Archived: ${picked.length} task(s) removed from the database.`, 'success', 6000);
+      renderBackup(c);
+    } catch (err) { console.error(err); toast(esc(friendlyError(err)), 'danger', 7000); lock(runBtn, false); }
+  };
+
+  $('#arOpen').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const j = JSON.parse(await f.text());
+      if (!Array.isArray(j.tasks)) throw new Error('bad');
+      const files = new Map((j.files || []).map(x => [x.id, x]));
+      $('#arView').innerHTML = `<div class="small text-muted mb-1">${esc(j.kind === 'archive' ? 'Archive (completed before ' + fmtDate(j.before) + ')' : 'Backup')} · ${j.tasks.length} tasks · ${files.size} attachments · by ${esc(j.by || '')}</div>
+        <input class="form-control form-control-sm mb-2" id="arSearch" placeholder="Search task no, title, person…">
+        <div id="arList" style="max-height:420px;overflow:auto"></div>`;
+      const draw = q => {
+        const list = j.tasks.filter(t => !q || [t.taskNo, t.title, t.assigneeName, t.assignerName].join(' ').toLowerCase().includes(q.toLowerCase()));
+        $('#arList').innerHTML = list.slice(0, 300).map(t => {
+          const fl = (t.history || []).flatMap(h => h.files || []).filter(x => files.has(x.id));
+          return `<div class="border rounded p-2 mb-1"><b>${esc(t.taskNo)}</b> ${esc(t.title)}
+            <div class="small text-muted">${esc(t.assignerName)} → ${esc(t.assigneeName)} · assigned ${fmtDate(t.createdDate)}${t.completedDate ? ' · completed ' + fmtDate(t.completedDate) : ''}</div>
+            ${fl.map(x => `<a href="#" class="small me-2" data-fid="${esc(x.id)}"><i class="bi bi-paperclip"></i>${esc(x.name)}</a>`).join('')}</div>`;
+        }).join('') || '<div class="text-muted small">No match</div>';
+        $$('#arList [data-fid]').forEach(a => a.onclick = async ev => {
+          ev.preventDefault();
+          const x = files.get(a.dataset.fid);
+          const blob = await (await fetch(x.data)).blob();
+          window.open(URL.createObjectURL(blob), '_blank') || saveBlob(blob, x.name);
+        });
+      };
+      draw('');
+      $('#arSearch').oninput = ev => draw(ev.target.value.trim());
+    } catch (err) { $('#arView').innerHTML = '<div class="text-danger small">This is not a backup/archive file from this app.</div>'; }
   };
 }
