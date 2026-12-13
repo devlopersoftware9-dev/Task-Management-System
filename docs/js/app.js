@@ -6,14 +6,15 @@ import {
 import {
   initializeFirestore, connectFirestoreEmulator, memoryLocalCache, persistentLocalCache, persistentMultipleTabManager,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot,
-  serverTimestamp, writeBatch, runTransaction, arrayUnion, increment,
+  serverTimestamp, writeBatch, runTransaction, arrayUnion, increment, deleteField,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { firebaseConfig, EMAIL_DOMAIN, APP_TITLE } from './firebase-config.js?v=3';
 import {
   ROLES, PERM_LABELS, effectivePerms, todayStr, dateStr, fmtDate, addDays, daysBetween, slug,
   taskMetrics, groupReport, trend, lastWeeks, lastMonths, pendingAgeing, AGE_BUCKETS, toCSV, searchMatch,
   weekStart, weekEnd, monthStart, monthEnd, addMonths,
-} from './logic.js?v=4';
+  DAYS, MONTHS, RECURRENCES, weekday, dossierDue, dossierWhen, dossierPending,
+} from './logic.js?v=5';
 
 // ---------------------------------------------------------------- helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -96,6 +97,7 @@ const S = {
   inbox: new Map(), assigned: new Map(), allPending: new Map(),
   completed: null, reportTasks: null, notifs: [], unsubs: [], firstNotif: true,
   report: { tab: 'assignee', from: '', to: '', dept: '' }, filters: {},
+  dos: { items: new Map(), mark: null, markDate: '', settings: {}, unsubMark: null, all: null, tab: 'report', user: '' },
 };
 
 document.title = APP_TITLE;
@@ -224,6 +226,14 @@ function startApp() {
   listen(query(tasks, where('assigneeUid', '==', S.uid), where('status', '==', 'pending')), S.inbox, rerender);
   listen(query(tasks, where('assignerUid', '==', S.uid), where('status', '==', 'pending')), S.assigned, rerender);
   if (S.perms.viewAll) listen(query(tasks, where('status', '==', 'pending')), S.allPending, rerender);
+  // dossier: my recurring work, today's ticks, settings (weekly off day)
+  S.dos.items.clear(); S.dos.all = null; S.dos.markDate = '';
+  S.unsubs.push(onSnapshot(query(collection(db, 'dossier_items'), where('uid', '==', S.uid)), snap => {
+    S.dos.items.clear(); snap.forEach(d => S.dos.items.set(d.id, { id: d.id, ...d.data() }));
+    rerender();
+  }, e => console.warn('dossier', e.code)));
+  S.unsubs.push(onSnapshot(doc(db, 'settings', 'dossier'), d => { S.dos.settings = d.exists() ? d.data() : {}; rerender(); }, () => {}));
+  watchDossierDay();
 
   S.unsubs.push(onSnapshot(query(collection(db, 'notifications'), where('toUid', '==', S.uid)), snap => {
     S.notifs = snap.docs.map(d => ({ id: d.id, ...d.data() }))
@@ -315,6 +325,9 @@ const PAGES = {
     help: 'Every pending task in the system, from all assigners.' },
   completed: { label: 'Completed', short: 'Done', icon: 'check2-circle', ok: () => true, newOnly: true },
   reports: { label: 'Reports', short: 'Reports', icon: 'bar-chart-line', ok: () => S.perms.reports },
+  dossier: { label: 'My Dossier', short: 'Dossier', icon: 'journal-check', ok: () => S.dos.items.size > 0, count: () => dossierLeft(),
+    help: 'Your fixed work for TODAY, and weekly / monthly work that is still not done (Delayed). Tick each one when done.' },
+  dossierAdmin: { label: 'Dossier Setup', short: 'Setup', icon: 'journal-text', ok: () => !!S.perms.dossier },
   users: { label: 'Users & Access', short: 'Users', icon: 'people', ok: () => S.me?.role === 'superadmin' },
   backup: { label: 'Backup & Archive', short: 'Backup', icon: 'archive', ok: () => !!S.perms.backup },
   profile: { label: 'Profile', short: 'Profile', icon: 'person', ok: () => true, hidden: true },
@@ -340,7 +353,7 @@ function renderNav() {
   const badgeShort = p => { const b = badge(p); const m = b.match(/<span[^>]*bg-primary[^>]*>(\d+) new<\/span>/);
     return m ? `<span class="badge rounded-pill bg-primary">${m[1]}</span>` : b; };
   const extra = $('#menuExtra');
-  if (extra) extra.innerHTML = items.filter(([k]) => ['users', 'backup', 'reports'].includes(k))
+  if (extra) extra.innerHTML = items.filter(([k]) => ['users', 'backup', 'reports', 'dossier', 'dossierAdmin'].includes(k))
     .map(([k, p]) => `<li><a class="dropdown-item" href="#${k}"><i class="bi bi-${p.icon}"></i> ${p.label}</a></li>`).join('');
   $('#bottomnav').innerHTML = bItems.map(([k, p]) => `<a href="#${k}" class="${k === cur ? 'active' : ''}"><i class="bi bi-${p.icon}"></i>${p.short}${badgeShort(p)}</a>`).join('');
 }
@@ -354,11 +367,12 @@ function renderPage(fresh) {
   const p = currentPage();
   const c = $('#content');
   // keep typing focus/scroll when live data refreshes
-  if (!fresh && ['reports', 'profile', 'completed', 'backup'].includes(p)) return;
+  if (!fresh && ['reports', 'profile', 'completed', 'backup', 'dossierAdmin'].includes(p)) return;
+  if (!fresh && p === 'dossier' && document.activeElement?.closest?.('#content')) return;
   if (!fresh && p === 'users' && $('#modal').classList.contains('show')) return;
   const y = window.scrollY;
   ({ inbox: () => renderTaskPage(c, 'inbox'), assigned: () => renderTaskPage(c, 'assigned'), all: () => renderTaskPage(c, 'all'),
-    completed: () => renderCompleted(c), reports: () => renderReports(c), users: () => renderUsers(c), backup: () => renderBackup(c), profile: () => renderProfile(c) })[p]();
+    completed: () => renderCompleted(c), reports: () => renderReports(c), users: () => renderUsers(c), backup: () => renderBackup(c), dossier: () => renderDossier(c), dossierAdmin: () => renderDossierAdmin(c), profile: () => renderProfile(c) })[p]();
   if (!fresh) window.scrollTo(0, y);
 }
 
@@ -1131,7 +1145,7 @@ function renderUsers(c) {
       <td data-label="Username">${esc(u.username)}</td>
       <td data-label="Role">${esc(ROLES[u.role]?.label || u.role)}</td>
       <td data-label="Department">${esc(u.department || '-')}</td>
-      <td data-label="Access">${Object.keys(PERM_LABELS).filter(k => p[k]).map(k => `<span class="chip">${{ assign: 'Assign', reports: 'Reports', viewAll: 'View all', backup: 'Backup' }[k]}</span>`).join(' ') || '<span class="chip grey">Own tasks only</span>'}</td>
+      <td data-label="Access">${Object.keys(PERM_LABELS).filter(k => p[k]).map(k => `<span class="chip">${{ assign: 'Assign', reports: 'Reports', viewAll: 'View all', backup: 'Backup', dossier: 'Dossier' }[k]}</span>`).join(' ') || '<span class="chip grey">Own tasks only</span>'}</td>
       <td data-label="Pending" class="num">${pendingOf(u.id)}</td>
       <td data-label="Status">${u.active === false ? '<span class="chip bad">Disabled</span>' : '<span class="chip ok">Active</span>'}</td>
       <td data-label=""><div class="btn-group btn-group-sm">
@@ -1529,5 +1543,390 @@ function renderBackup(c) {
       draw('');
       $('#arSearch').oninput = ev => draw(ev.target.value.trim());
     } catch (err) { $('#arView').innerHTML = '<div class="text-danger small">This is not a backup/archive file from this app.</div>'; }
+  };
+}
+
+
+// ---------------------------------------------------------------- dossier: my daily work
+const dosOff = () => S.dos.settings.offDay ?? 'Fri';
+const markId = (uid, date) => `${uid}_${date}`;
+function watchDossierDay() {
+  const d = todayStr();
+  if (S.dos.markDate === d && S.dos.unsubMark) return;
+  S.dos.unsubMark?.();
+  S.dos.markDate = d; S.dos.mark = null;
+  S.dos.unsubMark = onSnapshot(doc(db, 'dossier_marks', markId(S.uid, d)), snap => {
+    S.dos.mark = snap.exists() ? snap.data() : { items: {} };
+    renderNav(); if (currentPage() === 'dossier') refreshPage();
+  }, () => {});
+  S.unsubs.push(() => S.dos.unsubMark?.());
+}
+// a new day while the app is open: load the new day's work
+setInterval(() => { if (S.uid && S.dos.markDate && S.dos.markDate !== todayStr()) { watchDossierDay(); renderNav(); if (currentPage() === 'dossier') renderPage(true); } }, 60000);
+const sortItems = list => list.sort((a, b) => (RECURRENCES.indexOf(a.recurrence) - RECURRENCES.indexOf(b.recurrence)) || (a.depart || '').localeCompare(b.depart || '') || (a.sort ?? 0) - (b.sort ?? 0) || a.task.localeCompare(b.task));
+function dossierToday() { const d = todayStr(); return sortItems([...S.dos.items.values()].filter(i => dossierDue(i, d, dosOff()))); }
+function isDoneToday(i, m = S.dos.mark?.items || {}) { return i.recurrence === 'Daily' ? !!m[i.id]?.done : !!i.done?.[todayStr()]; }
+function dossierDelayed() {
+  const t = todayStr();
+  return [...S.dos.items.values()].flatMap(i => dossierPending(i, t, dosOff()).map(p => ({ item: i, ...p }))).sort((a, b) => a.due.localeCompare(b.due));
+}
+function dossierLeft() { return dossierToday().filter(i => !isDoneToday(i)).length + dossierDelayed().length; }
+const linkOk = u => /^https?:\/\//i.test(u || '');
+
+function renderDossier(c) {
+  const d = todayStr();
+  const due = dossierToday();
+  const late = dossierDelayed();
+  const m = S.dos.mark?.items || {};
+  const done = due.filter(i => isDoneToday(i, m)).length;
+  const pct = due.length ? Math.round(done * 100 / due.length) : 0;
+  const all = sortItems([...S.dos.items.values()].filter(i => i.active !== false));
+  const tm = x => new Date(x).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const card = (i, dueDate, lateDays) => {
+    const daily = i.recurrence === 'Daily';
+    const x = daily ? (m[i.id] || {}) : (i.done?.[dueDate] || {});
+    const rem = daily ? x.remarks : (x.remarks ?? m[`${i.id}@${dueDate}`]?.remarks);
+    const isDone = daily ? !!x.done : !!i.done?.[dueDate];
+    return `<div class="dos-item ${isDone ? 'done' : ''} ${lateDays ? 'late' : ''}" data-id="${i.id}" data-due="${dueDate}">
+      <label class="dos-check"><input type="checkbox" class="form-check-input" ${isDone ? 'checked' : ''}></label>
+      <div class="flex-grow-1">
+        <div class="dos-task">${esc(i.task)}</div>
+        <div class="small text-muted">${i.depart ? esc(i.depart) + ' · ' : ''}<span class="chip ${daily ? 'grey' : 'warn'}">${esc(i.recurrence)}</span>
+          ${lateDays ? ` · due ${fmtDate(dueDate)} · <b class="text-danger">${lateDays} day${lateDays > 1 ? 's' : ''} late</b>` : ''}
+          ${linkOk(i.sop) ? ` · <a href="${esc(i.sop)}" target="_blank" rel="noopener"><i class="bi bi-file-earmark-text"></i> SOP</a>` : ''}
+          ${isDone && x.at ? ` · done ${tm(x.at)}` : ''}</div>
+        <input class="form-control form-control-sm mt-1 dos-rem" placeholder="Remarks (optional)" value="${esc(rem || '')}" maxlength="300">
+      </div></div>`;
+  };
+  c.innerHTML = `
+    <div class="page-head"><div><h4>My Dossier</h4><div class="text-muted small">${PAGES.dossier.help}</div></div></div>
+    <div class="stats">
+      <div class="stat"><div class="n">${fmtDate(d)}</div><div class="l">${weekday(d)}${dosOff() === weekday(d) ? ' · weekly off' : ''}</div></div>
+      <div class="stat"><div class="n">${due.length}</div><div class="l">Work today</div></div>
+      <div class="stat"><div class="n text-success">${done}</div><div class="l">Done</div></div>
+      <div class="stat"><div class="n ${due.length - done ? 'text-danger' : ''}">${due.length - done}</div><div class="l">Left today</div></div>
+      <div class="stat"><div class="n ${late.length ? 'text-danger' : ''}">${late.length}</div><div class="l">Delayed</div></div>
+    </div>
+    ${late.length ? `<h6 class="text-danger"><i class="bi bi-exclamation-triangle"></i> Delayed — not done on the due date (${late.length})</h6>
+      <div class="dos-list mb-3">${late.map(p => card(p.item, p.due, p.late)).join('')}</div>` : ''}
+    <h6>Today's work</h6>
+    <div class="progress mb-2" style="height:8px"><div class="progress-bar bg-success" style="width:${pct}%"></div></div>
+    <div class="dos-list">${due.length ? due.map(i => card(i, d, 0)).join('') : `<div class="empty"><i class="bi bi-cup-hot"></i>No dossier work for today.</div>`}</div>
+    <details class="mt-3"><summary class="small text-muted">All my dossier work (${all.length})</summary>
+      ${table(['Work', 'Department', 'Recurrence', 'When'], all.map(i => [i.task, i.depart || '-', i.recurrence, dossierWhen(i)]), { name: 'my-dossier' })}
+    </details>`;
+  const markRef = doc(db, 'dossier_marks', markId(S.uid, d));
+  const logMark = (key, val) => setDoc(markRef, { uid: S.uid, userName: S.me.name, date: d, updatedAt: serverTimestamp(), items: { [key]: val } }, { merge: true });
+  const save = async (el, tick) => {
+    const id = el.dataset.id, dueDate = el.dataset.due, it = S.dos.items.get(id);
+    const remarks = el.querySelector('.dos-rem').value.trim();
+    const checked = el.querySelector('input[type=checkbox]').checked;
+    try {
+      if (it.recurrence === 'Daily') {
+        const cur = m[id] || {};
+        await logMark(id, { done: checked, remarks, task: it.task, recurrence: it.recurrence, at: tick ? (checked ? Date.now() : null) : cur.at || null });
+      } else if (tick || checked) {
+        const lateDays = Math.max(0, daysBetween(dueDate, d));
+        await updateDoc(doc(db, 'dossier_items', id), { [`done.${dueDate}`]: checked ? { at: it.done?.[dueDate]?.at && !tick ? it.done[dueDate].at : Date.now(), doneDate: d, late: lateDays, remarks, by: S.me.name } : deleteField() });
+        await logMark(`${id}@${dueDate}`, { done: checked, remarks, task: it.task, recurrence: it.recurrence, due: dueDate, late: lateDays, at: checked ? Date.now() : null });
+      } else {
+        await logMark(`${id}@${dueDate}`, { done: false, remarks, task: it.task, recurrence: it.recurrence, due: dueDate, at: null });
+      }
+      if (tick && checked) toast('✔ Saved', 'success', 1500);
+    } catch (e) { console.error(e); toast(esc(friendlyError(e)), 'danger'); }
+  };
+  $$('.dos-list .dos-item').forEach(el => {
+    el.querySelector('input[type=checkbox]').onchange = e => { el.classList.toggle('done', e.target.checked); save(el, true); };
+    el.querySelector('.dos-rem').onchange = () => save(el, false);
+  });
+}
+
+// ---------------------------------------------------------------- dossier: setup, report, settings (admin)
+async function loadDossierAll(force = false) {
+  if (S.dos.all && !force) return S.dos.all;
+  const snap = await getDocs(collection(db, 'dossier_items'));
+  S.dos.all = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  return S.dos.all;
+}
+const activeUsers = () => [...S.users.values()].filter(u => u.active !== false).sort((a, b) => a.name.localeCompare(b.name));
+
+function renderDossierAdmin(c) {
+  const tab = S.dos.tab;
+  c.innerHTML = `
+    <div class="page-head"><div><h4>Dossier Setup</h4>
+      <div class="text-muted small">Set each person's fixed work once (daily, weekly, fortnightly, monthly…). Every day they see only that day's work and tick it. A report is emailed every night.</div></div></div>
+    <ul class="nav nav-pills mb-3 gap-1">
+      ${[['report', 'Daily report'], ['items', 'Work list'], ['settings', 'Email & settings']].map(([k, l]) => `<li class="nav-item"><a class="nav-link ${k === tab ? 'active' : ''}" href="#" data-tab="${k}">${l}</a></li>`).join('')}
+    </ul>
+    <div id="dosBody"><div class="text-muted small">Loading…</div></div>`;
+  $$('[data-tab]').forEach(a => a.onclick = e => { e.preventDefault(); S.dos.tab = a.dataset.tab; renderDossierAdmin(c); });
+  ({ report: dosReport, items: dosItems, settings: dosSettings })[tab]($('#dosBody')).catch(e => { console.error(e); $('#dosBody').innerHTML = `<div class="text-danger">${esc(friendlyError(e))}</div>`; });
+}
+
+// report for a date range: per person due / done, and the detail
+async function dossierRange(from, to) {
+  const [items, marksSnap] = await Promise.all([loadDossierAll(true),
+    getDocs(query(collection(db, 'dossier_marks'), where('date', '>=', from), where('date', '<=', to)))]);
+  const marks = new Map(marksSnap.docs.map(d => [d.id, d.data()]));
+  const off = dosOff();
+  const rows = []; // detail
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    for (const it of items) {
+      if (!dossierDue(it, d, off)) continue;
+      const x = (it.recurrence === 'Daily' ? marks.get(markId(it.uid, d))?.items?.[it.id] : it.done?.[d]) || {};
+      const done = it.recurrence === 'Daily' ? !!x.done : !!it.done?.[d];
+      rows.push({ date: d, uid: it.uid, user: S.users.get(it.uid)?.name || it.userName || '?', depart: it.depart || '', task: it.task, recurrence: it.recurrence,
+        done, at: x.at, late: done && it.recurrence !== 'Daily' ? x.late || 0 : 0, doneDate: x.doneDate || '', remarks: x.remarks || marks.get(markId(it.uid, d))?.items?.[`${it.id}@${d}`]?.remarks || '' });
+    }
+  }
+  const per = new Map();
+  rows.forEach(r => { const p = per.get(r.uid) || { user: r.user, dept: S.users.get(r.uid)?.department || '', due: 0, done: 0 }; p.due++; if (r.done) p.done++; per.set(r.uid, p); });
+  const t = todayStr();
+  const delayed = items.flatMap(it => dossierPending(it, t, off).map(p => ({ user: S.users.get(it.uid)?.name || it.userName || '?', task: it.task, recurrence: it.recurrence, due: p.due, late: p.late })))
+    .sort((a, b) => b.late - a.late);
+  return { rows, delayed, per: [...per.values()].sort((a, b) => a.user.localeCompare(b.user)) };
+}
+
+async function dosReport(box) {
+  const t = todayStr();
+  const f = S.dos.rf || t, to = S.dos.rt || t;
+  box.innerHTML = `<div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+      <div><label class="form-label small mb-0">From</label><input type="date" class="form-control" id="drFrom" value="${f}" max="${t}"></div>
+      <div><label class="form-label small mb-0">To</label><input type="date" class="form-control" id="drTo" value="${to}" max="${t}"></div>
+      <button class="btn btn-primary no-busy" id="drGo">Show</button>
+      <button class="btn btn-success no-busy" id="drXls"><i class="bi bi-file-earmark-excel"></i> Excel</button>
+    </div><div id="drOut"><div class="text-muted small">Loading…</div></div>`;
+  let data = null;
+  const load = async () => {
+    S.dos.rf = $('#drFrom').value || t; S.dos.rt = $('#drTo').value || S.dos.rf;
+    if (S.dos.rt < S.dos.rf) [S.dos.rf, S.dos.rt] = [S.dos.rt, S.dos.rf];
+    $('#drOut').innerHTML = '<div class="text-muted small">Loading…</div>';
+    data = await dossierRange(S.dos.rf, S.dos.rt);
+    const tot = data.per.reduce((a, p) => ({ due: a.due + p.due, done: a.done + p.done }), { due: 0, done: 0 });
+    const pc = (a, b) => (b ? Math.round(a * 100 / b) + '%' : '-');
+    const chip = p => ({ html: `<span class="chip ${p >= 90 ? 'ok' : p >= 60 ? 'warn' : 'bad'}">${p}%</span>`, text: p + '%' });
+    $('#drOut').innerHTML = `
+      ${table(['Person', 'Department', 'Work due', 'Done', 'Not done', 'Done %'],
+        data.per.map(p => [p.user, p.dept || '-', p.due, p.done, p.due - p.done, chip(p.due ? Math.round(p.done * 100 / p.due) : 0)]),
+        { nums: [2, 3, 4, 5], foot: ['Total', '', tot.due, tot.done, tot.due - tot.done, pc(tot.done, tot.due)], name: 'dossier-summary' })}
+      <h6 class="mt-3 text-danger">Delayed now — weekly / monthly work still not done (${data.delayed.length})</h6>
+      ${table(['Person', 'Work', 'Recurrence', 'Due date', 'Days late'], data.delayed.map(r => [r.user, r.task, r.recurrence, fmtDate(r.due), { html: `<b class="text-danger">${r.late}</b>`, text: r.late }]), { nums: [4], name: 'dossier-delayed' })}
+      <h6 class="mt-3">Detail</h6>
+      <select class="form-select form-select-sm mb-2" id="drWho" style="max-width:260px"><option value="">Everyone</option>${data.per.map(p => `<option>${esc(p.user)}</option>`).join('')}</select>
+      <div id="drDetail"></div>`;
+    const drawDetail = () => {
+      const who = $('#drWho').value;
+      const list = data.rows.filter(r => !who || r.user === who);
+      $('#drDetail').innerHTML = table(['Date', 'Person', 'Work', 'Recurrence', 'Status', 'Remarks'],
+        list.map(r => [fmtDate(r.date), r.user, r.task, r.recurrence,
+          { html: r.done ? (r.late ? `<span class="chip warn">✔ Done ${r.late} day(s) late</span>` : `<span class="chip ok">✔ Done${r.at ? ' ' + new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span>`) : '<span class="chip bad">✖ Not done</span>', text: r.done ? (r.late ? `Done ${r.late} days late` : 'Done') : 'Not done' },
+          r.remarks || '']), { name: 'dossier-detail' });
+    };
+    $('#drWho').onchange = drawDetail; drawDetail();
+  };
+  $('#drGo').onclick = () => load().catch(e => toast(esc(friendlyError(e)), 'danger'));
+  $('#drXls').onclick = async () => {
+    if (!data) return;
+    const XLSX = await ensureXLSX();
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.per.map(p => ({ Person: p.user, Department: p.dept, 'Work due': p.due, Done: p.done, 'Not done': p.due - p.done, 'Done %': p.due ? Math.round(p.done * 100 / p.due) : 0 }))), 'Summary');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.rows.map(r => ({ Date: fmtDate(r.date), Person: r.user, Department: r.depart, Work: r.task, Recurrence: r.recurrence, Status: r.done ? (r.late ? `Done ${r.late} days late` : 'Done') : 'Not done', 'Done at': r.at ? new Date(r.at).toLocaleTimeString() : '', Remarks: r.remarks }))), 'Detail');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.delayed.length ? data.delayed.map(r => ({ Person: r.user, Work: r.task, Recurrence: r.recurrence, 'Due date': fmtDate(r.due), 'Days late': r.late })) : [{ Person: 'No delayed work' }]), 'Delayed');
+    XLSX.writeFile(wb, `Dossier-${S.dos.rf}${S.dos.rt !== S.dos.rf ? '_to_' + S.dos.rt : ''}.xlsx`);
+  };
+  await load();
+}
+
+const ITEM_COLS = ['Username', 'Department', 'Work', 'Recurrence', 'Day (Weekly)', 'Date', 'Date 2 (Fortnightly)', 'Start month (Quarterly / Half-yearly / Yearly)', 'SOP link', 'Active'];
+function itemToRow(i) {
+  const u = S.users.get(i.uid);
+  return [u?.username || i.userName || '', i.depart || '', i.task, i.recurrence, i.day || '', i.date || '', i.date2 || '', i.month ? MONTHS[i.month - 1] : '', i.sop || '', i.active === false ? 'No' : 'Yes'];
+}
+function itemForm(i = {}) {
+  const rec = i.recurrence || 'Daily';
+  return `<form id="dosForm">
+    <div class="row g-2">
+      <div class="col-md-6"><label class="form-label small mb-0">Person</label>
+        <select class="form-select" name="uid" required>${activeUsers().map(u => `<option value="${u.id}" ${u.id === (i.uid || S.dos.user) ? 'selected' : ''}>${esc(u.name)} (${esc(u.username)})</option>`).join('')}</select></div>
+      <div class="col-md-6"><label class="form-label small mb-0">Department (optional)</label><input class="form-control" name="depart" value="${esc(i.depart || '')}" maxlength="60"></div>
+      <div class="col-12"><label class="form-label small mb-0">Work</label><textarea class="form-control" name="task" rows="2" required maxlength="500">${esc(i.task || '')}</textarea></div>
+      <div class="col-md-4"><label class="form-label small mb-0">Recurrence</label>
+        <select class="form-select" name="recurrence" id="dosRec">${RECURRENCES.map(r => `<option ${r === rec ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+      <div class="col-md-4 rec-f rec-Weekly"><label class="form-label small mb-0">Day</label>
+        <select class="form-select" name="day">${DAYS.map(d => `<option ${d === (i.day || 'Mon') ? 'selected' : ''}>${d}</option>`).join('')}</select></div>
+      <div class="col-md-4 rec-f rec-Fortnightly rec-Monthly rec-Quarterly rec-Half-yearly rec-Yearly"><label class="form-label small mb-0">Date (1-31)</label>
+        <input class="form-control" type="number" min="1" max="31" name="date" value="${i.date || 1}"></div>
+      <div class="col-md-4 rec-f rec-Fortnightly"><label class="form-label small mb-0">2nd date (1-31)</label>
+        <input class="form-control" type="number" min="1" max="31" name="date2" value="${i.date2 || 16}"></div>
+      <div class="col-md-4 rec-f rec-Quarterly rec-Half-yearly rec-Yearly"><label class="form-label small mb-0">Start month</label>
+        <select class="form-select" name="month">${MONTHS.map((mm, k) => `<option value="${k + 1}" ${k + 1 === (i.month || 1) ? 'selected' : ''}>${mm}</option>`).join('')}</select></div>
+      <div class="col-12"><label class="form-label small mb-0">SOP / check list link (optional)</label><input class="form-control" name="sop" value="${esc(i.sop || '')}" placeholder="https://…"></div>
+      <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="active" id="dosAct" ${i.active === false ? '' : 'checked'}><label class="form-check-label" for="dosAct">Active</label></div></div>
+    </div>
+    <div class="small text-muted mt-2">If a date falls on the weekly off day, the work shows one day earlier. Dates 29-31 move to the last day in short months.</div>
+    <button class="btn btn-primary w-100 mt-3" type="submit">Save</button></form>`;
+}
+function cleanItem(f) {
+  const r = f.recurrence;
+  const o = { uid: f.uid, userName: S.users.get(f.uid)?.name || '', depart: f.depart || '', task: f.task, recurrence: r, sop: f.sop || '', active: !!f.active,
+    day: null, date: null, date2: null, month: null };
+  if (r === 'Weekly') o.day = f.day;
+  if (r !== 'Daily' && r !== 'Weekly') o.date = Math.min(31, Math.max(1, Number(f.date) || 1));
+  if (r === 'Fortnightly') o.date2 = Math.min(31, Math.max(1, Number(f.date2) || 16));
+  if (['Quarterly', 'Half-yearly', 'Yearly'].includes(r)) o.month = Number(f.month) || 1;
+  return o;
+}
+function openItemForm(i, after) {
+  openModal(i?.id ? 'Edit dossier work' : 'Add dossier work', itemForm(i || {}), 'modal-lg');
+  const sync = () => { const r = $('#dosRec').value; $$('#dosForm .rec-f').forEach(el => show(el, el.classList.contains('rec-' + r))); };
+  $('#dosRec').onchange = sync; sync();
+  $('#dosForm').onsubmit = async e => {
+    e.preventDefault();
+    const data = cleanItem(readForm(e.target));
+    await busy(e.target.querySelector('[type=submit]'), async () => {
+      if (i?.id) await updateDoc(doc(db, 'dossier_items', i.id), { ...data, updatedAt: serverTimestamp() });
+      else await addDoc(collection(db, 'dossier_items'), { ...data, done: {}, startDate: todayStr(), sort: Date.now(), createdAt: serverTimestamp(), createdBy: S.uid });
+    }).then(() => { S.dos.user = data.uid; closeModal(); after(); }).catch(() => {});
+  };
+}
+
+async function dosItems(box) {
+  const items = await loadDossierAll();
+  const users = activeUsers();
+  const counts = new Map(); items.forEach(i => counts.set(i.uid, (counts.get(i.uid) || 0) + 1));
+  if (!S.dos.user) S.dos.user = items[0]?.uid || users[0]?.id || '';
+  const mine = sortItems(items.filter(i => i.uid === S.dos.user));
+  const today = todayStr();
+  box.innerHTML = `<div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+      <div><label class="form-label small mb-0">Person</label>
+        <select class="form-select" id="diUser">${users.map(u => `<option value="${u.id}" ${u.id === S.dos.user ? 'selected' : ''}>${esc(u.name)} (${counts.get(u.id) || 0})</option>`).join('')}</select></div>
+      <button class="btn btn-primary no-busy" id="diAdd"><i class="bi bi-plus-lg"></i> Add work</button>
+      <button class="btn btn-outline-secondary no-busy" id="diCopy"><i class="bi bi-copy"></i> Copy from another person</button>
+      <div class="ms-auto d-flex gap-2 flex-wrap">
+        <button class="btn btn-outline-success no-busy" id="diExport"><i class="bi bi-file-earmark-excel"></i> Export / template</button>
+        <label class="btn btn-success no-busy mb-0"><i class="bi bi-upload"></i> Import Excel<input type="file" id="diImport" accept=".xlsx,.xls,.csv" hidden></label>
+      </div></div>
+    ${mine.length ? `<div class="table-wrap"><table class="table table-hover tbl-cards"><thead><tr><th>Work</th><th>Department</th><th>Recurrence</th><th>When</th><th>Today?</th><th></th></tr></thead><tbody>
+      ${mine.map(i => `<tr class="${i.active === false ? 'text-muted' : ''}">
+        <td data-label="Work">${esc(i.task)}${linkOk(i.sop) ? ` <a href="${esc(i.sop)}" target="_blank" rel="noopener"><i class="bi bi-link-45deg"></i></a>` : ''}</td>
+        <td data-label="Department">${esc(i.depart || '-')}</td><td data-label="Recurrence">${esc(i.recurrence)}</td>
+        <td data-label="When">${esc(dossierWhen(i))}${i.active === false ? ' <span class="chip grey">Off</span>' : ''}</td>
+        <td data-label="Today?">${dossierDue(i, today, dosOff()) ? '<span class="chip ok">Yes</span>' : '-'}</td>
+        <td data-label=""><div class="btn-group btn-group-sm"><button class="btn btn-outline-primary no-busy" data-e="${i.id}"><i class="bi bi-pencil"></i></button>
+          <button class="btn btn-outline-danger no-busy" data-d="${i.id}"><i class="bi bi-trash"></i></button></div></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty"><i class="bi bi-journal-plus"></i>No dossier work for this person yet. Click "Add work" or import from Excel.</div>'}`;
+  const again = () => dosItems(box).catch(e => toast(esc(friendlyError(e)), 'danger'));
+  const reload = async () => { await loadDossierAll(true); again(); };
+  $('#diUser').onchange = e => { S.dos.user = e.target.value; again(); };
+  $('#diAdd').onclick = () => openItemForm({ uid: S.dos.user }, reload);
+  $$('[data-e]').forEach(b => b.onclick = () => openItemForm(items.find(i => i.id === b.dataset.e), reload));
+  $$('[data-d]').forEach(b => b.onclick = async () => {
+    const i = items.find(x => x.id === b.dataset.d);
+    if (!(await askConfirm(`Remove "<b>${esc(i.task)}</b>" from this person's dossier? (Old daily reports stay.)`, 'Remove'))) return;
+    try { await deleteDoc(doc(db, 'dossier_items', i.id)); reload(); } catch (e) { toast(esc(friendlyError(e)), 'danger'); }
+  });
+  $('#diCopy').onclick = () => {
+    openModal('Copy dossier work', `<form id="cpForm"><label class="form-label small mb-0">Copy all work of</label>
+      <select class="form-select mb-2" name="from">${users.filter(u => counts.get(u.id)).map(u => `<option value="${u.id}">${esc(u.name)} (${counts.get(u.id)})</option>`).join('')}</select>
+      <div class="small text-muted mb-2">to <b>${esc(S.users.get(S.dos.user)?.name || '')}</b>. Work they already have is skipped.</div>
+      <button class="btn btn-primary w-100" type="submit">Copy</button></form>`, 'modal-md');
+    $('#cpForm').onsubmit = async e => {
+      e.preventDefault();
+      const from = readForm(e.target).from; const to = S.dos.user;
+      const have = new Set(items.filter(i => i.uid === to).map(i => i.task.trim().toLowerCase() + '|' + i.recurrence));
+      const src = items.filter(i => i.uid === from && !have.has(i.task.trim().toLowerCase() + '|' + i.recurrence));
+      await busy(e.target.querySelector('[type=submit]'), async () => {
+        for (let k = 0; k < src.length; k += 400) {
+          const b = writeBatch(db);
+          src.slice(k, k + 400).forEach(({ id, ...i }) => b.set(doc(collection(db, 'dossier_items')), { ...i, done: {}, startDate: todayStr(), uid: to, userName: S.users.get(to)?.name || '', createdAt: serverTimestamp(), createdBy: S.uid }));
+          await b.commit();
+        }
+      }, `✔ ${src.length} copied`).then(() => { closeModal(); reload(); }).catch(() => {});
+    };
+  };
+  $('#diExport').onclick = async () => {
+    const XLSX = await ensureXLSX();
+    const all = sortItems([...items]).sort((a, b) => (S.users.get(a.uid)?.name || '').localeCompare(S.users.get(b.uid)?.name || ''));
+    const rows = all.length ? all.map(itemToRow) : [['ali', 'Accounts', 'Example: Bank reconciliation', 'Daily', '', '', '', '', '', 'Yes']];
+    const ws = XLSX.utils.aoa_to_sheet([ITEM_COLS, ...rows]);
+    ws['!cols'] = ITEM_COLS.map((h, k) => ({ wch: k === 2 ? 50 : Math.max(12, h.length + 2) }));
+    const help = XLSX.utils.aoa_to_sheet([['How to fill'], ['Username: login username of the person (see Users & Access).'],
+      ['Recurrence: ' + RECURRENCES.join(', ')], ['Day (Weekly): ' + DAYS.join(', ')], ['Date: 1-31 (Fortnightly, Monthly, Quarterly, Half-yearly, Yearly)'],
+      ['Date 2: second date for Fortnightly (default 16)'], ['Start month: Jan-Dec for Quarterly / Half-yearly / Yearly'], ['Active: Yes / No'],
+      ['Import adds new rows only. A row with the same person + work + recurrence that already exists is skipped.']]);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Dossier'); XLSX.utils.book_append_sheet(wb, help, 'Help');
+    XLSX.writeFile(wb, `Dossier-work-list-${todayStr()}.xlsx`);
+  };
+  $('#diImport').onchange = async e => {
+    const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+    try {
+      const XLSX = await ensureXLSX();
+      const wb = XLSX.read(await file.arrayBuffer());
+      const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+      const hi = aoa.findIndex(r => r.some(v => /^username$/i.test(String(v).trim())) && r.some(v => /^work$/i.test(String(v).trim())));
+      if (hi < 0) throw new Error('Header row with "Username" and "Work" not found. Use the Export / template file.');
+      const H = aoa[hi].map(v => String(v).trim().toLowerCase());
+      const col = name => H.findIndex(h => h.startsWith(name));
+      const ci = { u: col('username'), dep: col('department'), w: col('work'), r: col('recurrence'), day: col('day'), d: H.findIndex(h => h === 'date'), d2: col('date 2'), m: col('start month'), sop: col('sop'), a: col('active') };
+      const byUser = new Map([...S.users.values()].map(u => [String(u.username_lc || u.username || '').toLowerCase(), u]));
+      const have = new Set(items.map(i => i.uid + '|' + i.task.trim().toLowerCase() + '|' + i.recurrence));
+      const ok = [], bad = []; let dup = 0;
+      aoa.slice(hi + 1).forEach((r, k) => {
+        const g = j => (j >= 0 ? String(r[j] ?? '').trim() : '');
+        if (!g(ci.u) && !g(ci.w)) return;
+        const line = hi + k + 2;
+        const u = byUser.get(g(ci.u).toLowerCase());
+        const rec = RECURRENCES.find(x => x.toLowerCase() === g(ci.r).toLowerCase().replace('half yearly', 'half-yearly'));
+        const day = DAYS.find(x => x.toLowerCase() === g(ci.day).slice(0, 3).toLowerCase());
+        const mi = MONTHS.findIndex(x => x.toLowerCase() === g(ci.m).slice(0, 3).toLowerCase());
+        if (!u) return bad.push(`Row ${line}: username "${g(ci.u)}" not found`);
+        if (!g(ci.w)) return bad.push(`Row ${line}: work is empty`);
+        if (!rec) return bad.push(`Row ${line}: recurrence "${g(ci.r)}" is not valid`);
+        if (rec === 'Weekly' && !day) return bad.push(`Row ${line}: Weekly needs a day (Mon, Tue…)`);
+        const item = cleanItem({ uid: u.id, depart: g(ci.dep), task: g(ci.w), recurrence: rec, day, date: g(ci.d) || 1, date2: g(ci.d2) || 16, month: mi + 1 || 1, sop: g(ci.sop), active: !/^(no|n|false|0)$/i.test(g(ci.a)) });
+        const key = u.id + '|' + item.task.toLowerCase() + '|' + rec;
+        if (have.has(key)) { dup++; return; }
+        have.add(key); ok.push(item);
+      });
+      const go = await askConfirm(`<b>${ok.length}</b> new work row(s) will be added.${dup ? `<br>${dup} already exist (skipped).` : ''}
+        ${bad.length ? `<br><br><b class="text-danger">${bad.length} row(s) have problems and will be skipped:</b><div class="small" style="max-height:200px;overflow:auto">${bad.map(esc).join('<br>')}</div>` : ''}`, `Add ${ok.length}`);
+      if (!go || !ok.length) return;
+      for (let k = 0; k < ok.length; k += 400) {
+        const b = writeBatch(db);
+        ok.slice(k, k + 400).forEach((i, n) => b.set(doc(collection(db, 'dossier_items')), { ...i, done: {}, startDate: todayStr(), sort: k + n, createdAt: serverTimestamp(), createdBy: S.uid }));
+        await b.commit();
+      }
+      toast(`✔ ${ok.length} work row(s) added.`, 'success');
+      reload();
+    } catch (err) { console.error(err); toast(esc(err.code ? friendlyError(err) : err.message), 'danger', 8000); }
+  };
+}
+
+async function dosSettings(box) {
+  const st = S.dos.settings || {};
+  const last = st.lastSent;
+  box.innerHTML = `<div class="row g-3"><div class="col-lg-7"><div class="action-box bg-white">
+    <form id="dsForm">
+      <label class="form-label mb-0"><b>Daily report email(s)</b></label>
+      <div class="small text-muted mb-1">One email per line (or separated by commas). Every night they get the day's report: who did which work, what is not done, and remarks.</div>
+      <textarea class="form-control mb-3" name="emails" rows="3" placeholder="boss@gmail.com">${esc((st.emails || []).join('\n'))}</textarea>
+      <label class="form-label mb-0"><b>Weekly off day</b></label>
+      <div class="small text-muted mb-1">Daily work does not show on this day. Weekly/monthly work that falls on it shows one day earlier.</div>
+      <select class="form-select mb-3" name="offDay" style="max-width:200px">${[['', 'None'], ...DAYS.map(d => [d, d])].map(([v, l]) => `<option value="${v}" ${v === dosOff() ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <button class="btn btn-primary" type="submit">Save settings</button>
+    </form></div></div>
+    <div class="col-lg-5"><div class="action-box bg-white small">
+      <h6><i class="bi bi-envelope"></i> Email status</h6>
+      <div>Sent every night at about <b>11:30 PM</b> (Pakistan time).</div>
+      <div class="mt-1">Last sent: <b>${last?.date ? esc(fmtDate(last.date)) + ' to ' + esc((last.to || []).join(', ')) : 'not yet'}</b>${last?.at ? ` <span class="text-muted">(${esc(dt(last.at))})</span>` : ''}</div>
+      ${last?.error ? `<div class="text-danger mt-1">Last error: ${esc(last.error)}</div>` : ''}
+    </div></div></div>`;
+  $('#dsForm').onsubmit = async e => {
+    e.preventDefault();
+    const f = readForm(e.target);
+    const emails = f.emails.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
+    const badE = emails.filter(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+    if (badE.length) return toast('Not a valid email: ' + esc(badE.join(', ')), 'warning');
+    await busy(e.target.querySelector('[type=submit]'), () => setDoc(doc(db, 'settings', 'dossier'), { emails, offDay: f.offDay, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true })).catch(() => {});
   };
 }

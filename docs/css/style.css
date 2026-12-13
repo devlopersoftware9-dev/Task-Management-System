@@ -156,3 +156,13 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; b
 .install-help { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 16px; }
 .install-help.d-none { display: none !important; }
 .ih-card { background: #fff; border-radius: 14px; padding: 18px; max-width: 380px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+
+/* dossier */
+.dos-item { display: flex; gap: 12px; align-items: flex-start; background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+.dos-item.late { border-left: 4px solid #dc3545; }
+.dos-item.done { background: #f0faf3; border-color: #b7e4c7; }
+.dos-item.done .dos-task { text-decoration: line-through; color: #6b7280; }
+.dos-check input { width: 1.6em; height: 1.6em; margin-top: 2px; cursor: pointer; }
+.dos-task { font-weight: 600; }
+.stat .n { font-size: 22px; font-weight: 700; line-height: 1.15; }
+.stat .l { font-size: 12px; color: #6b7280; }

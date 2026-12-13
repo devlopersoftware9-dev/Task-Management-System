@@ -2,7 +2,7 @@
 // - Page (index.html): network first, cached copy if offline/slow -> updates show at once.
 // - Versioned files (?v=N) and CDN libraries: served from cache (instant), fetched once.
 // - Firebase data (Firestore/Auth) is never cached here.
-const CACHE = 'tms-v2';
+const CACHE = 'tms-v3';
 const CDN = /^https:\/\/(www\.gstatic\.com\/firebasejs\/|cdn\.jsdelivr\.net\/npm\/|fonts\.googleapis\.com\/|fonts\.gstatic\.com\/|cdn\.sheetjs\.com\/)/;
 
 self.addEventListener('install', e => {

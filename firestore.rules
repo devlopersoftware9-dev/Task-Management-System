@@ -31,7 +31,8 @@ service cloud.firestore {
     }
     match /settings/{id} {
       allow read: if active();
-      allow write: if (isSuper() && id != 'setup') || (id == 'archiveLog' && perm('backup'));
+      allow write: if (isSuper() && id != 'setup') || (id == 'archiveLog' && perm('backup'))
+        || (id == 'dossier' && perm('dossier'));
     }
 
     match /counters/{id} {
@@ -80,6 +81,22 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if perm('backup') || (active() && (resource.data.byUid == request.auth.uid
         || !exists(/databases/$(database)/documents/tasks/$(resource.data.taskId))));
+    }
+
+    // ---- Dossier: fixed recurring work per person. Managers set it; the person ticks it.
+    match /dossier_items/{id} {
+      allow read: if active() && (perm('dossier') || resource.data.uid == request.auth.uid);
+      allow create, delete: if perm('dossier');
+      allow update: if perm('dossier')
+        || (active() && resource.data.uid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done']));
+    }
+    // one document per person per day: {uid}_{date}
+    match /dossier_marks/{id} {
+      allow read: if active() && (perm('dossier') || resource.data.uid == request.auth.uid);
+      allow create, update: if active() && request.resource.data.uid == request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.date;
+      allow delete: if perm('dossier');
     }
 
     // ---- Notifications: only the receiver reads / clears them
