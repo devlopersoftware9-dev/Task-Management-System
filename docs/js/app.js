@@ -233,6 +233,7 @@ function startApp() {
     }
     S.firstNotif = false;
     renderNotifs();
+    renderNav(); refreshPage();
   }));
 
   registerSW();
@@ -281,9 +282,9 @@ function renderNotifs() {
       <div class="w">${esc(n.taskTitle)} · ${n.at?.toDate ? n.at.toDate().toLocaleString() : ''}</div>
     </div>`).join('') : '<div class="empty m-3"><i class="bi bi-bell-slash"></i>No new notifications</div>';
   $$('#notifList .notif').forEach(el => el.onclick = () => {
-    deleteDoc(doc(db, 'notifications', el.dataset.id)).catch(console.error);
     bootstrap.Offcanvas.getOrCreateInstance('#notifPanel').hide();
-    if (el.dataset.task) openTask(el.dataset.task);
+    if (el.dataset.task) openTask(el.dataset.task); // openTask clears this task's notifications
+    else dropNotif(el.dataset.id);
   });
 }
 $('#bellBtn').onclick = () => bootstrap.Offcanvas.getOrCreateInstance('#notifPanel').show();
@@ -306,10 +307,13 @@ async function notify(toUid, t, type, text) {
 
 // ---------------------------------------------------------------- navigation
 const PAGES = {
-  inbox: { label: 'My Inbox', short: 'Inbox', icon: 'inbox', ok: () => true, count: () => S.inbox.size },
-  assigned: { label: 'Assigned by Me', short: 'Assigned', icon: 'send', ok: () => S.perms.assign || S.assigned.size > 0, count: () => S.assigned.size },
-  all: { label: 'All Pending', short: 'All', icon: 'list-task', ok: () => S.perms.viewAll, count: () => S.allPending.size },
-  completed: { label: 'Completed', short: 'Done', icon: 'check2-circle', ok: () => true },
+  inbox: { label: 'My Tasks', short: 'My Tasks', icon: 'inbox', ok: () => true, count: () => S.inbox.size, src: () => S.inbox,
+    help: 'Tasks assigned TO you by others. Open a task to set your target date, give updates or mark it Done.' },
+  assigned: { label: 'Assigned by Me', short: 'Assigned', icon: 'send', ok: () => S.perms.assign || S.assigned.size > 0, count: () => S.assigned.size, src: () => S.assigned,
+    help: 'Tasks YOU gave to others. Blue cards have a new response (date, remarks or Done) — open them to read.' },
+  all: { label: 'All Pending', short: 'All', icon: 'list-task', ok: () => S.perms.viewAll, count: () => S.allPending.size, src: () => S.allPending,
+    help: 'Every pending task in the system, from all assigners.' },
+  completed: { label: 'Completed', short: 'Done', icon: 'check2-circle', ok: () => true, newOnly: true },
   reports: { label: 'Reports', short: 'Reports', icon: 'bar-chart-line', ok: () => S.perms.reports },
   users: { label: 'Users & Access', short: 'Users', icon: 'people', ok: () => S.me?.role === 'superadmin' },
   profile: { label: 'Profile', short: 'Profile', icon: 'person', ok: () => true, hidden: true },
@@ -320,11 +324,21 @@ function renderNav() {
   if (!S.me) return;
   const cur = currentPage();
   const items = Object.entries(PAGES).filter(([, p]) => p.ok() && !p.hidden);
-  const badge = p => { const n = p.count?.(); return n ? `<span class="badge rounded-pill bg-danger">${n}</span>` : ''; };
+  const newIds = new Set(S.notifs.map(n => n.taskId));
+  const badge = p => {
+    const nNew = p.src ? [...p.src().keys()].filter(id => newIds.has(id)).length
+      : p.newOnly ? S.notifs.filter(n => n.type === 'done' && !S.inbox.has(n.taskId) && !S.assigned.has(n.taskId)).length : 0;
+    const n = p.count?.();
+    return (nNew ? `<span class="badge rounded-pill bg-primary" title="New responses">${nNew} new</span>` : '')
+      + (n ? `<span class="badge rounded-pill bg-secondary ${nNew ? 'ms-1' : ''}" title="Pending">${n}</span>` : '');
+  };
   $('#sidebar').innerHTML = items.map(([k, p]) => `<a href="#${k}" class="${k === cur ? 'active' : ''}"><i class="bi bi-${p.icon}"></i>${p.label}${badge(p)}</a>`).join('')
     + `<a href="#profile" class="${cur === 'profile' ? 'active' : ''}"><i class="bi bi-person"></i>Profile</a>`;
   const bItems = items.length < 5 ? [...items, ['profile', PAGES.profile]] : items.slice(0, 5);
-  $('#bottomnav').innerHTML = bItems.map(([k, p]) => `<a href="#${k}" class="${k === cur ? 'active' : ''}"><i class="bi bi-${p.icon}"></i>${p.short}${badge(p)}</a>`).join('');
+  // mobile: one small badge — blue "new" count if any, otherwise pending count
+  const badgeShort = p => { const b = badge(p); const m = b.match(/<span[^>]*bg-primary[^>]*>(\d+) new<\/span>/);
+    return m ? `<span class="badge rounded-pill bg-primary">${m[1]}</span>` : b; };
+  $('#bottomnav').innerHTML = bItems.map(([k, p]) => `<a href="#${k}" class="${k === cur ? 'active' : ''}"><i class="bi bi-${p.icon}"></i>${p.short}${badgeShort(p)}</a>`).join('');
 }
 
 window.addEventListener('hashchange', route);
@@ -344,8 +358,25 @@ function renderPage(fresh) {
   if (!fresh) window.scrollTo(0, y);
 }
 
+// ---------------------------------------------------------------- new responses (= unread notifications per task)
+function newFor(taskId) { return S.notifs.filter(n => n.taskId === taskId); }
+function newAction(n) {
+  if (n.type === 'update') return /^Target date set/.test(n.text) ? 'set the target date' : /^Target date changed/.test(n.text) ? 'changed the target date' : 'gave an update';
+  return { assigned: 'assigned you a task', done: 'completed the task', comment: 'sent a remark', reopen: 'reopened the task', edit: 'edited the task' }[n.type] || 'responded';
+}
+const deleting = new Set();
+function dropNotif(id) {
+  if (!id || deleting.has(id)) return;
+  deleting.add(id);
+  deleteDoc(doc(db, 'notifications', id)).catch(() => {}).finally(() => setTimeout(() => deleting.delete(id), 10000));
+}
+function clearNew(taskId) {
+  newFor(taskId).forEach(n => dropNotif(n.id));
+}
+
 // ---------------------------------------------------------------- task lists
 function taskCard(t) {
+  const fresh = newFor(t.id);
   const m = taskMetrics(t);
   const done = t.status === 'done';
   const [pl, pc] = PRIORITY[t.priority] || PRIORITY.normal;
@@ -362,7 +393,10 @@ function taskCard(t) {
   }
   if (m.updates) chips.push(`<span class="chip grey">${m.updates} updates</span>`);
   if (m.dueChanges) chips.push(`<span class="chip grey">Date changed ${m.dueChanges}x</span>`);
-  return `<div class="task-card ${done ? 'done' : m.isOverdue ? 'overdue' : ''}" data-id="${t.id}">
+  const n0 = fresh[0];
+  return `<div class="task-card ${done ? 'done' : m.isOverdue ? 'overdue' : ''} ${fresh.length ? 'has-new' : ''}" data-id="${t.id}">
+    ${n0 ? `<div class="new-banner"><span class="dot"></span><b>NEW</b> · ${esc(n0.fromName)} ${newAction(n0)}${fresh.length > 1 ? ` <span class="badge bg-light text-primary ms-1">+${fresh.length - 1} more</span>` : ''}
+      <div class="nb-text">${esc(n0.text)}</div></div>` : ''}
     <div class="d-flex justify-content-between align-items-center"><span class="no">${esc(t.taskNo || '')}</span>${t.priority && t.priority !== 'normal' ? `<span class="chip ${pc}">${pl}</span>` : ''}</div>
     <div class="t">${esc(t.title)}</div>
     <div class="meta">
@@ -398,13 +432,16 @@ function renderTaskPage(c, kind) {
   if (f.show === 'week') list = list.filter(t => due(t) >= today && due(t) <= addDays(today, 7));
   if (f.show === 'noupdate') list = list.filter(t => !(t.updatesCount > 0));
   if (f.show === 'nodate') list = list.filter(t => !(t.currentDue || t.initialDue));
+  if (f.show === 'new') list = list.filter(t => newFor(t.id).length);
   const sorters = {
     pending: (a, b) => a.createdDate.localeCompare(b.createdDate),
     due: (a, b) => due(a).localeCompare(due(b)),
     new: (a, b) => b.createdDate.localeCompare(a.createdDate) || (b.taskNo || '').localeCompare(a.taskNo || ''),
     updated: (a, b) => (b.lastUpdateAt?.toMillis?.() || 0) - (a.lastUpdateAt?.toMillis?.() || 0),
   };
-  list.sort(sorters[f.sort] || sorters.pending);
+  const hasNew = t => (newFor(t.id).length ? 0 : 1);
+  list.sort((a, b) => hasNew(a) - hasNew(b) || (sorters[f.sort] || sorters.pending)(a, b)); // new responses always on top
+  const newCount = all.filter(t => newFor(t.id).length).length;
   const people = [...new Set(all.map(t => t[personField]))];
   const overdue = all.filter(t => due(t) < today).length;
   const dueToday = all.filter(t => due(t) === today).length;
@@ -412,9 +449,10 @@ function renderTaskPage(c, kind) {
 
   const hadFocus = document.activeElement?.id === 'fq';
   c.innerHTML = `
-    <div class="page-head"><h4>${title}</h4>
+    <div class="page-head"><div><h4>${title}</h4><div class="text-muted small">${PAGES[kind].help}</div></div>
       ${S.perms.assign ? '<button class="btn btn-primary no-busy" id="newTaskBtn"><i class="bi bi-plus-lg"></i> New Task</button>' : ''}</div>
     <div class="stats">
+      <div class="stat new ${newCount ? 'on' : ''}" id="newTile" role="button" title="Show only tasks with a new response"><div class="v">${newCount}</div><div class="l">New responses</div></div>
       <div class="stat"><div class="v">${all.length}</div><div class="l">Pending</div></div>
       <div class="stat bad"><div class="v">${overdue}</div><div class="l">Overdue</div></div>
       <div class="stat warn"><div class="v">${dueToday}</div><div class="l">Due today</div></div>
@@ -427,7 +465,7 @@ function renderTaskPage(c, kind) {
         return `<option value="${id}" ${id === f.person ? 'selected' : ''}>${esc(name)}</option>`; }).join('')}</select>
       <select class="form-select" id="fshow">
         <option value="">Show all</option><option value="overdue">Overdue only</option><option value="today">Due today</option>
-        <option value="week">Due in next 7 days</option><option value="noupdate">No update yet</option><option value="nodate">Waiting for target date</option></select>
+        <option value="week">Due in next 7 days</option><option value="noupdate">No update yet</option><option value="nodate">Waiting for target date</option><option value="new">New responses only</option></select>
       <select class="form-select" id="fsort">
         <option value="pending">Oldest first</option><option value="due">By due date</option>
         <option value="new">Newest first</option><option value="updated">Latest update first</option></select>
@@ -435,6 +473,7 @@ function renderTaskPage(c, kind) {
     ${list.length ? `<div class="task-list">${list.map(taskCard).join('')}</div>`
       : `<div class="empty"><i class="bi bi-emoji-smile"></i>${all.length ? 'No tasks match this filter' : 'No pending tasks'}</div>`}`;
   $('#fshow').value = f.show; $('#fsort').value = f.sort;
+  $('#newTile').onclick = () => { f.show = f.show === 'new' ? '' : 'new'; renderTaskPage(c, kind); };
   const fq = $('#fq');
   fq.oninput = () => { f.q = fq.value; renderTaskPage(c, kind); };
   if (hadFocus) { fq.focus(); fq.setSelectionRange(fq.value.length, fq.value.length); }
@@ -690,6 +729,7 @@ $('#modal').addEventListener('hidden.bs.modal', () => { taskUnsub?.(); taskUnsub
 const rerenderTask = () => { if (curTask && taskUnsub) renderTaskDetail(curTask); };
 
 function openTask(id) {
+  clearNew(id);
   taskUnsub?.();
   openModal('Task', '<div class="text-center p-4"><div class="spinner-border text-primary"></div></div>');
   let first = true;
