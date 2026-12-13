@@ -158,11 +158,29 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; b
 .ih-card { background: #fff; border-radius: 14px; padding: 18px; max-width: 380px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
 
 /* dossier */
-.dos-item { display: flex; gap: 12px; align-items: flex-start; background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
-.dos-item.late { border-left: 4px solid #dc3545; }
-.dos-item.done { background: #f0faf3; border-color: #b7e4c7; }
-.dos-item.done .dos-task { text-decoration: line-through; color: #6b7280; }
-.dos-check input { width: 1.6em; height: 1.6em; margin-top: 2px; cursor: pointer; }
-.dos-task { font-weight: 600; }
+.dos-head { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.dos-kpis { display: flex; gap: 6px; flex-wrap: wrap; }
+.dos-kpis > div { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px; text-align: center; min-width: 68px; }
+.dos-kpis b { display: block; font-size: 18px; line-height: 1.2; }
+.dos-kpis span { font-size: 11px; color: #6b7280; }
+.dos-box { background: #fff; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; overflow: hidden; }
+.dos-box.late-box { border-color: #f1b0b7; }
+.dos-box-h { font-weight: 600; padding: 8px 12px; background: #f7f9fc; border-bottom: 1px solid var(--border); }
+.late-box .dos-box-h { background: #fff5f5; }
+.dos-row { display: grid; grid-template-columns: 28px 1fr minmax(160px, 32%); gap: 10px; align-items: center; padding: 7px 12px; border-bottom: 1px solid #eef1f5; }
+.dos-row:last-child { border-bottom: 0; }
+.dos-row:hover { background: #fafbfd; }
+.dos-row.done { background: #f3fbf5; }
+.dos-row.done .dos-task { color: #6b7280; text-decoration: line-through; text-decoration-color: #9ca3af; }
+.dos-cb { width: 1.35em; height: 1.35em; margin: 0; cursor: pointer; }
+.dos-task { font-weight: 500; line-height: 1.3; }
+.dos-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: #6b7280; align-items: center; }
+.dos-time { color: #1f9d55; }
+.dos-rem { border-color: transparent; background: #f4f6fa; }
+.dos-rem:focus { background: #fff; }
+@media (max-width: 640px) {
+  .dos-row { grid-template-columns: 28px 1fr; }
+  .dos-rem { grid-column: 2; }
+}
 .stat .n { font-size: 22px; font-weight: 700; line-height: 1.15; }
 .stat .l { font-size: 12px; color: #6b7280; }

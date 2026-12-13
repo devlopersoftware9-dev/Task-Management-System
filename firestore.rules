@@ -93,7 +93,8 @@ service cloud.firestore {
     }
     // one document per person per day: {uid}_{date}
     match /dossier_marks/{id} {
-      allow read: if active() && (perm('dossier') || resource.data.uid == request.auth.uid);
+      // own day documents can be read even before they exist (id starts with own uid)
+      allow read: if active() && (perm('dossier') || id.matches(request.auth.uid + '_[0-9-]+'));
       allow create, update: if active() && request.resource.data.uid == request.auth.uid
         && id == request.auth.uid + '_' + request.resource.data.date;
       allow delete: if perm('dossier');
