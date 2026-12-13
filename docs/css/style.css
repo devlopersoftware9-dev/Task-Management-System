@@ -140,3 +140,14 @@ body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; b
   .table-wrap { border: 0; overflow: visible; }
   body { background: #fff; font-size: 12px; }
 }
+
+/* New response highlight */
+.task-card.has-new { border: 2px solid var(--brand-2); border-left-width: 6px; background: #f2f7ff; box-shadow: 0 0 0 3px rgba(47, 111, 196, .15); }
+.new-banner { background: var(--brand-2); color: #fff; border-radius: 8px; padding: 6px 10px; font-size: 13px; margin: -2px -4px 8px; }
+.new-banner .nb-text { opacity: .9; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.new-banner .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ffd54a; margin-right: 6px; animation: pulse 1.4s infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 213, 74, .8); } 100% { box-shadow: 0 0 0 8px rgba(255, 213, 74, 0); } }
+.stat.new { cursor: pointer; }
+.stat.new.on { background: var(--brand-2); border-color: var(--brand-2); }
+.stat.new.on .v, .stat.new.on .l { color: #fff; }
+.sidebar a.active .badge.bg-secondary { background: rgba(255,255,255,.3) !important; }
