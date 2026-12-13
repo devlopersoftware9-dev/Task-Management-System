@@ -8,9 +8,9 @@ export const ROLES = {
 };
 
 export const PERM_LABELS = {
-  assign: 'Task assign kar sakta hai',
-  reports: 'Reports dekh sakta hai',
-  viewAll: 'Sab users ke tasks dekh sakta hai',
+  assign: 'Can assign tasks',
+  reports: 'Can view reports',
+  viewAll: 'Can view all users\' tasks',
 };
 
 export function pad(n) { return String(n).padStart(2, '0'); }
@@ -80,7 +80,8 @@ export function taskMetrics(t, today = todayStr()) {
   const due = t.currentDue || t.initialDue;
   const overdueDays = !done && due ? Math.max(0, daysBetween(due, today)) : 0;
   const dueChanges = (t.history || []).filter(h => h.type === 'update' && h.dueDate && h.prevDue && h.dueDate !== h.prevDue).length;
-  const onTimeFirst = done && t.initialDue ? daysBetween(t.completedDate, t.initialDue) >= 0 : null;
+  // no committed date yet when finished = nothing to be late against
+  const onTimeFirst = done ? (t.initialDue ? daysBetween(t.completedDate, t.initialDue) >= 0 : true) : null;
   const onTimeFinal = done && due ? daysBetween(t.completedDate, due) >= 0 : null;
   const lateDays = done && t.initialDue ? Math.max(0, daysBetween(t.initialDue, t.completedDate)) : 0;
   return {
@@ -98,13 +99,13 @@ export function taskMetrics(t, today = todayStr()) {
 }
 
 export function ageBucket(days) {
-  if (days <= 3) return '0-3 din';
-  if (days <= 7) return '4-7 din';
-  if (days <= 15) return '8-15 din';
-  if (days <= 30) return '16-30 din';
-  return '30+ din';
+  if (days <= 3) return '0-3 days';
+  if (days <= 7) return '4-7 days';
+  if (days <= 15) return '8-15 days';
+  if (days <= 30) return '16-30 days';
+  return '30+ days';
 }
-export const AGE_BUCKETS = ['0-3 din', '4-7 din', '8-15 din', '16-30 din', '30+ din'];
+export const AGE_BUCKETS = ['0-3 days', '4-7 days', '8-15 days', '16-30 days', '30+ days'];
 
 const inRange = (d, from, to) => !!d && (!from || d >= from) && (!to || d <= to);
 

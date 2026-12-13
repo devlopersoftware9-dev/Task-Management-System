@@ -58,11 +58,27 @@ service cloud.firestore {
             && resource.data.status == 'pending'
             && request.resource.data.status in ['pending', 'done']
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                 'currentDue', 'history', 'status', 'updatesCount', 'lastUpdateAt', 'lastUpdateBy',
+                 'currentDue', 'initialDue', 'history', 'status', 'updatesCount', 'lastUpdateAt', 'lastUpdateBy',
                  'lastRemarks', 'completedDate', 'completedAt', 'daysTaken']))
       );
 
       allow delete: if isSuper() || (active() && resource.data.assignerUid == request.auth.uid);
+    }
+
+    // ---- Attachments (stored as data in Firestore; free plan has no file storage)
+    function taskOf(taskId) { return get(/databases/$(database)/documents/tasks/$(taskId)).data; }
+    match /files/{id} {
+      allow get: if active() && (perm('viewAll')
+        || !exists(/databases/$(database)/documents/tasks/$(resource.data.taskId))
+          && resource.data.byUid == request.auth.uid
+        || taskOf(resource.data.taskId).assigneeUid == request.auth.uid
+        || taskOf(resource.data.taskId).assignerUid == request.auth.uid);
+      allow list: if false;
+      allow create: if active() && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.data is string && request.resource.data.data.size() < 1000000;
+      allow update: if false;
+      allow delete: if isSuper() || (active() && (resource.data.byUid == request.auth.uid
+        || !exists(/databases/$(database)/documents/tasks/$(resource.data.taskId))));
     }
 
     // ---- Notifications: only the receiver reads / clears them

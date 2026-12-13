@@ -8,12 +8,12 @@ import {
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot,
   serverTimestamp, writeBatch, runTransaction, arrayUnion, increment,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { firebaseConfig, EMAIL_DOMAIN, APP_TITLE } from './firebase-config.js?v=2';
+import { firebaseConfig, EMAIL_DOMAIN, APP_TITLE } from './firebase-config.js?v=3';
 import {
   ROLES, PERM_LABELS, effectivePerms, todayStr, dateStr, fmtDate, addDays, daysBetween, slug,
   taskMetrics, groupReport, trend, lastWeeks, lastMonths, pendingAgeing, AGE_BUCKETS, toCSV, searchMatch,
   weekStart, weekEnd, monthStart, monthEnd,
-} from './logic.js?v=2';
+} from './logic.js?v=3';
 
 // ---------------------------------------------------------------- helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -62,12 +62,12 @@ async function busy(btn, fn, okText = '✔ Saved') {
 
 function friendlyError(e) {
   const c = e?.code || '';
-  if (c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found')) return 'Username ya password ghalat hai.';
-  if (c.includes('email-already-in-use')) return 'Yeh username pehle se mojood hai.';
-  if (c.includes('weak-password')) return 'Password kam az kam 6 characters ka ho.';
-  if (c.includes('permission-denied')) return 'Aap ko is kaam ki ijazat nahi hai.';
-  if (c.includes('too-many-requests')) return 'Bohat dafa koshish hui, thori der baad try karein.';
-  if (c.includes('unavailable') || c.includes('network')) return 'Internet connection check karein.';
+  if (c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found')) return 'Wrong username or password.';
+  if (c.includes('email-already-in-use')) return 'This username already exists.';
+  if (c.includes('weak-password')) return 'Password must be at least 6 characters.';
+  if (c.includes('permission-denied')) return 'You do not have permission for this action.';
+  if (c.includes('too-many-requests')) return 'Too many attempts. Please try again later.';
+  if (c.includes('unavailable') || c.includes('network')) return 'Please check your internet connection.';
   return e?.message || String(e);
 }
 
@@ -123,7 +123,7 @@ async function onAuth(user) {
     const snap = await getDoc(doc(db, 'users', user.uid));
     if (!snap.exists() || snap.data().active === false) {
       await signOut(auth);
-      showLogin(snap.exists() ? 'Aap ka account band hai. Super Admin se rabta karein.' : 'Aap ka profile nahi mila. Super Admin se rabta karein.');
+      showLogin(snap.exists() ? 'Your account is disabled. Please contact the Super Admin.' : 'Your profile was not found. Please contact the Super Admin.');
       return;
     }
     S.uid = user.uid;
@@ -256,7 +256,7 @@ function updateNotifBtn() {
 $('#enableNotifBtn').onclick = async () => {
   const p = await Notification.requestPermission();
   updateNotifBtn();
-  toast(p === 'granted' ? 'Alerts on ho gaye. App khula ho (ya background mein) to alert aayega.' : 'Alerts ki ijazat nahi mili.', p === 'granted' ? 'success' : 'warning');
+  toast(p === 'granted' ? 'Alerts are on. You will get alerts while the app is open or in the background.' : 'Alert permission was not given.', p === 'granted' ? 'success' : 'warning');
 };
 
 function alertNotif(n) {
@@ -279,7 +279,7 @@ function renderNotifs() {
       <div><b>${esc(n.fromName)}</b> · <span class="text-muted small">${esc(n.taskNo || '')}</span></div>
       <div>${esc(n.text)}</div>
       <div class="w">${esc(n.taskTitle)} · ${n.at?.toDate ? n.at.toDate().toLocaleString() : ''}</div>
-    </div>`).join('') : '<div class="empty m-3"><i class="bi bi-bell-slash"></i>Koi nayi notification nahi</div>';
+    </div>`).join('') : '<div class="empty m-3"><i class="bi bi-bell-slash"></i>No new notifications</div>';
   $$('#notifList .notif').forEach(el => el.onclick = () => {
     deleteDoc(doc(db, 'notifications', el.dataset.id)).catch(console.error);
     bootstrap.Offcanvas.getOrCreateInstance('#notifPanel').hide();
@@ -306,9 +306,9 @@ async function notify(toUid, t, type, text) {
 
 // ---------------------------------------------------------------- navigation
 const PAGES = {
-  inbox: { label: 'Mera Inbox', short: 'Inbox', icon: 'inbox', ok: () => true, count: () => S.inbox.size },
-  assigned: { label: 'Maine Diye Tasks', short: 'Diye', icon: 'send', ok: () => S.perms.assign || S.assigned.size > 0, count: () => S.assigned.size },
-  all: { label: 'Sab Pending Tasks', short: 'Sab', icon: 'list-task', ok: () => S.perms.viewAll, count: () => S.allPending.size },
+  inbox: { label: 'My Inbox', short: 'Inbox', icon: 'inbox', ok: () => true, count: () => S.inbox.size },
+  assigned: { label: 'Assigned by Me', short: 'Assigned', icon: 'send', ok: () => S.perms.assign || S.assigned.size > 0, count: () => S.assigned.size },
+  all: { label: 'All Pending', short: 'All', icon: 'list-task', ok: () => S.perms.viewAll, count: () => S.allPending.size },
   completed: { label: 'Completed', short: 'Done', icon: 'check2-circle', ok: () => true },
   reports: { label: 'Reports', short: 'Reports', icon: 'bar-chart-line', ok: () => S.perms.reports },
   users: { label: 'Users & Access', short: 'Users', icon: 'people', ok: () => S.me?.role === 'superadmin' },
@@ -351,23 +351,24 @@ function taskCard(t) {
   const [pl, pc] = PRIORITY[t.priority] || PRIORITY.normal;
   const chips = [];
   if (done) {
-    chips.push(`<span class="chip ok">${m.daysTaken} din mein done</span>`);
-    chips.push(m.onTimeFirst ? '<span class="chip ok">On time</span>' : `<span class="chip bad">${m.lateDays} din late</span>`);
+    chips.push(`<span class="chip ok">done in ${m.daysTaken} days</span>`);
+    chips.push(m.onTimeFirst ? '<span class="chip ok">On time</span>' : `<span class="chip bad">${m.lateDays} days late</span>`);
   } else {
-    chips.push(`<span class="chip">${m.pendingDays} din se pending</span>`);
-    if (m.isOverdue) chips.push(`<span class="chip bad">${m.overdueDays} din overdue</span>`);
-    else if ((t.currentDue || t.initialDue) === todayStr()) chips.push('<span class="chip warn">Aaj due</span>');
-    if (!m.updates) chips.push('<span class="chip warn">Abhi koi update nahi</span>');
+    chips.push(`<span class="chip">pending ${m.pendingDays} days</span>`);
+    if (m.isOverdue) chips.push(`<span class="chip bad">${m.overdueDays} days overdue</span>`);
+    else if ((t.currentDue || t.initialDue) === todayStr()) chips.push('<span class="chip warn">Due today</span>');
+    if (!(t.currentDue || t.initialDue)) chips.push('<span class="chip warn">Waiting for target date</span>');
+    else if (!m.updates) chips.push('<span class="chip warn">No update yet</span>');
   }
   if (m.updates) chips.push(`<span class="chip grey">${m.updates} updates</span>`);
-  if (m.dueChanges) chips.push(`<span class="chip grey">Due date ${m.dueChanges}x badli</span>`);
+  if (m.dueChanges) chips.push(`<span class="chip grey">Date changed ${m.dueChanges}x</span>`);
   return `<div class="task-card ${done ? 'done' : m.isOverdue ? 'overdue' : ''}" data-id="${t.id}">
     <div class="d-flex justify-content-between align-items-center"><span class="no">${esc(t.taskNo || '')}</span>${t.priority && t.priority !== 'normal' ? `<span class="chip ${pc}">${pl}</span>` : ''}</div>
     <div class="t">${esc(t.title)}</div>
     <div class="meta">
       <span>Assigner: <b>${esc(t.assignerName)}</b></span><span>Assignee: <b>${esc(t.assigneeName)}</b></span>
-      <span>Diya: <b>${fmtDate(t.createdDate)}</b></span>
-      ${done ? `<span>Done: <b>${fmtDate(t.completedDate)}</b></span>` : `<span>Due: <b>${fmtDate(t.currentDue || t.initialDue)}</b></span>`}
+      <span>Assigned: <b>${fmtDate(t.createdDate)}</b></span>
+      ${done ? `<span>Done: <b>${fmtDate(t.completedDate)}</b></span>` : `<span>Target: <b>${(t.currentDue || t.initialDue) ? fmtDate(t.currentDue || t.initialDue) : 'not set'}</b></span>`}
     </div>
     <div class="chips">${chips.join('')}</div>
     ${t.lastRemarks ? `<div class="remark"><i class="bi bi-chat-left-text"></i> ${esc(t.lastRemarks)}</div>` : ''}
@@ -378,7 +379,7 @@ function bindCards(root) { $$('.task-card', root).forEach(el => el.onclick = () 
 
 function personOptions(selected = '', { onlyActive = false } = {}) {
   return [...S.users.values()].filter(u => !onlyActive || u.active !== false).sort((a, b) => a.name.localeCompare(b.name))
-    .map(u => `<option value="${u.id}" ${u.id === selected ? 'selected' : ''}>${esc(u.name)}${u.department ? ' · ' + esc(u.department) : ''}${u.active === false ? ' (band)' : ''}</option>`).join('');
+    .map(u => `<option value="${u.id}" ${u.id === selected ? 'selected' : ''}>${esc(u.name)}${u.department ? ' · ' + esc(u.department) : ''}${u.active === false ? ' (disabled)' : ''}</option>`).join('');
 }
 
 function renderTaskPage(c, kind) {
@@ -386,7 +387,7 @@ function renderTaskPage(c, kind) {
   const f = S.filters[kind] ||= { q: '', person: '', show: '', sort: 'pending' };
   const title = PAGES[kind].label;
   const personField = kind === 'inbox' ? 'assignerUid' : kind === 'assigned' ? 'assigneeUid' : 'assigneeUid';
-  const personLabel = kind === 'inbox' ? 'Sab assigners' : 'Sab assignees';
+  const personLabel = kind === 'inbox' ? 'All assigners' : 'All assignees';
   const today = todayStr();
   let list = [...src.values()];
   const all = list;
@@ -396,6 +397,7 @@ function renderTaskPage(c, kind) {
   if (f.show === 'today') list = list.filter(t => due(t) === today);
   if (f.show === 'week') list = list.filter(t => due(t) >= today && due(t) <= addDays(today, 7));
   if (f.show === 'noupdate') list = list.filter(t => !(t.updatesCount > 0));
+  if (f.show === 'nodate') list = list.filter(t => !(t.currentDue || t.initialDue));
   const sorters = {
     pending: (a, b) => a.createdDate.localeCompare(b.createdDate),
     due: (a, b) => due(a).localeCompare(due(b)),
@@ -406,17 +408,17 @@ function renderTaskPage(c, kind) {
   const people = [...new Set(all.map(t => t[personField]))];
   const overdue = all.filter(t => due(t) < today).length;
   const dueToday = all.filter(t => due(t) === today).length;
-  const noUpd = all.filter(t => !(t.updatesCount > 0)).length;
+  const noDate = all.filter(t => !(t.currentDue || t.initialDue)).length;
 
   const hadFocus = document.activeElement?.id === 'fq';
   c.innerHTML = `
     <div class="page-head"><h4>${title}</h4>
-      ${S.perms.assign ? '<button class="btn btn-primary no-busy" id="newTaskBtn"><i class="bi bi-plus-lg"></i> Naya Task</button>' : ''}</div>
+      ${S.perms.assign ? '<button class="btn btn-primary no-busy" id="newTaskBtn"><i class="bi bi-plus-lg"></i> New Task</button>' : ''}</div>
     <div class="stats">
       <div class="stat"><div class="v">${all.length}</div><div class="l">Pending</div></div>
       <div class="stat bad"><div class="v">${overdue}</div><div class="l">Overdue</div></div>
-      <div class="stat warn"><div class="v">${dueToday}</div><div class="l">Aaj due</div></div>
-      <div class="stat"><div class="v">${noUpd}</div><div class="l">Koi update nahi</div></div>
+      <div class="stat warn"><div class="v">${dueToday}</div><div class="l">Due today</div></div>
+      <div class="stat warn"><div class="v">${noDate}</div><div class="l">Waiting for target date</div></div>
     </div>
     <div class="filters">
       <input class="form-control" id="fq" placeholder="Search…" value="${esc(f.q)}">
@@ -424,14 +426,14 @@ function renderTaskPage(c, kind) {
         const u = S.users.get(id); const name = u?.name || all.find(t => t[personField] === id)?.[kind === 'inbox' ? 'assignerName' : 'assigneeName'] || id;
         return `<option value="${id}" ${id === f.person ? 'selected' : ''}>${esc(name)}</option>`; }).join('')}</select>
       <select class="form-select" id="fshow">
-        <option value="">Sab dikhayein</option><option value="overdue">Sirf overdue</option><option value="today">Aaj due</option>
-        <option value="week">Agle 7 din mein due</option><option value="noupdate">Jin par update nahi aaya</option></select>
+        <option value="">Show all</option><option value="overdue">Overdue only</option><option value="today">Due today</option>
+        <option value="week">Due in next 7 days</option><option value="noupdate">No update yet</option><option value="nodate">Waiting for target date</option></select>
       <select class="form-select" id="fsort">
-        <option value="pending">Sab se purane pehle</option><option value="due">Due date ke hisaab se</option>
-        <option value="new">Naye pehle</option><option value="updated">Latest update pehle</option></select>
+        <option value="pending">Oldest first</option><option value="due">By due date</option>
+        <option value="new">Newest first</option><option value="updated">Latest update first</option></select>
     </div>
     ${list.length ? `<div class="task-list">${list.map(taskCard).join('')}</div>`
-      : `<div class="empty"><i class="bi bi-emoji-smile"></i>${all.length ? 'Is filter mein koi task nahi' : 'Koi pending task nahi'}</div>`}`;
+      : `<div class="empty"><i class="bi bi-emoji-smile"></i>${all.length ? 'No tasks match this filter' : 'No pending tasks'}</div>`}`;
   $('#fshow').value = f.show; $('#fsort').value = f.sort;
   const fq = $('#fq');
   fq.oninput = () => { f.q = fq.value; renderTaskPage(c, kind); };
@@ -473,13 +475,13 @@ async function renderCompleted(c, force = false) {
     $('#cList').innerHTML = `
       <div class="stats">
         <div class="stat ok"><div class="v">${list.length}</div><div class="l">Completed</div></div>
-        <div class="stat"><div class="v">${ms.length ? avg : '-'}</div><div class="l">Average din</div></div>
-        <div class="stat ok"><div class="v">${list.length ? Math.round(onTime / list.length * 100) : 0}%</div><div class="l">On time (pehli due date)</div></div>
+        <div class="stat"><div class="v">${ms.length ? avg : '-'}</div><div class="l">Average days</div></div>
+        <div class="stat ok"><div class="v">${list.length ? Math.round(onTime / list.length * 100) : 0}%</div><div class="l">On time (first committed date)</div></div>
       </div>
-      ${list.length ? `<div class="task-list">${list.map(taskCard).join('')}</div>` : '<div class="empty"><i class="bi bi-inbox"></i>Is muddat mein koi completed task nahi</div>'}`;
+      ${list.length ? `<div class="task-list">${list.map(taskCard).join('')}</div>` : '<div class="empty"><i class="bi bi-inbox"></i>No completed tasks in this period</div>'}`;
     bindCards($('#cList'));
     if (!$('#cperson').dataset.filled) {
-      $('#cperson').innerHTML = '<option value="">Sab log</option>' + [...people].sort((a, b) => String(a[1]).localeCompare(String(b[1])))
+      $('#cperson').innerHTML = '<option value="">Everyone</option>' + [...people].sort((a, b) => String(a[1]).localeCompare(String(b[1])))
         .map(([id, n]) => `<option value="${id}" ${id === f.person ? 'selected' : ''}>${esc(n)}</option>`).join('');
       $('#cperson').dataset.filled = 1;
     }
@@ -516,29 +518,99 @@ $('#modal').addEventListener('hide.bs.modal', () => { modalHiding = true; });
 $('#modal').addEventListener('hidden.bs.modal', () => { modalHiding = false; });
 const closeModal = () => bootstrap.Modal.getOrCreateInstance('#modal').hide();
 
+// ---------------------------------------------------------------- attachments
+// Free plan has no file storage, so files are kept as compressed data in Firestore (1 file = 1 document).
+const MAX_FILES = 5, MAX_RAW = 700 * 1024;
+const fileInput = (label = 'Attachments') => `<div class="mb-2"><label class="form-label">${label} <span class="text-muted small">(optional)</span></label>
+  <input type="file" class="form-control" name="files" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip">
+  <div class="form-text">Up to ${MAX_FILES} files. Pictures are compressed automatically; other files up to 700 KB each.</div></div>`;
+
+const readAsDataURL = file => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+
+async function compressImage(file, maxSide = 1600, quality = 0.8) {
+  const url = await readAsDataURL(file);
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+  const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  let q = quality, out = c.toDataURL('image/jpeg', q);
+  while (out.length > 900000 && q > 0.35) { q -= 0.15; out = c.toDataURL('image/jpeg', q); }
+  return out;
+}
+
+// Reads + checks the chosen files before anything is saved. Throws a readable error.
+async function prepareFiles(form) {
+  const files = [...(form.querySelector('[name=files]')?.files || [])];
+  if (files.length > MAX_FILES) throw new Error(`Please attach at most ${MAX_FILES} files.`);
+  const out = [];
+  for (const f of files) {
+    const isImg = /^image\/(jpeg|png|webp|bmp|heic|heif)$/i.test(f.type);
+    let data;
+    if (isImg) { try { data = await compressImage(f); } catch { data = null; } }
+    if (!data) {
+      if (f.size > MAX_RAW) throw new Error(`"${f.name}" is too large (${Math.round(f.size / 1024)} KB). Max 700 KB for non-picture files.`);
+      data = await readAsDataURL(f);
+    }
+    const name = isImg && data.startsWith('data:image/jpeg') ? f.name.replace(/\.[^.]+$/, '') + '.jpg' : f.name;
+    out.push({ name, type: data.slice(5, data.indexOf(';')) || f.type || 'application/octet-stream', size: Math.round(data.length * 0.75), data });
+  }
+  return out;
+}
+
+async function saveFiles(prepared, taskId) {
+  const refs = [];
+  for (const p of prepared) {
+    const ref = doc(collection(db, 'files'));
+    await setDoc(ref, { taskId, name: p.name, type: p.type, size: p.size, data: p.data, byUid: S.uid, byName: S.me.name, at: serverTimestamp() });
+    refs.push({ id: ref.id, name: p.name, type: p.type, size: p.size });
+  }
+  return refs;
+}
+
+async function openFile(id) {
+  const tab = window.open('', '_blank');
+  try {
+    const snap = await getDoc(doc(db, 'files', id));
+    if (!snap.exists()) throw new Error('File not found.');
+    const f = snap.data();
+    const blob = await (await fetch(f.data)).blob();
+    const url = URL.createObjectURL(blob);
+    if (tab && /^(image\/|application\/pdf|text\/)/.test(f.type)) tab.location = url;
+    else {
+      tab?.close();
+      const a = document.createElement('a'); a.href = url; a.download = f.name; a.click();
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { tab?.close(); toast(esc(friendlyError(e)), 'danger'); }
+}
+
+const fileLinks = files => (files || []).length ? `<div class="d-flex flex-wrap gap-1 mt-1">${files.map(f =>
+  `<button type="button" class="btn btn-sm btn-outline-secondary no-busy file-link" data-file="${esc(f.id)}"><i class="bi bi-${/^image\//.test(f.type) ? 'image' : 'paperclip'}"></i> ${esc(f.name)}</button>`).join('')}</div>` : '';
+
+// ---------------------------------------------------------------- task form (create / edit)
 function openTaskForm(t = null) {
   const edit = !!t;
   const users = [...S.users.values()].filter(u => u.active !== false).sort((a, b) => a.name.localeCompare(b.name));
   const html = `
     <form id="taskForm">
-      <div class="mb-2"><label class="form-label">Task ka title *</label><input class="form-control" name="title" required maxlength="200" value="${esc(t?.title)}"></div>
-      <div class="mb-2"><label class="form-label">Tafseel</label><textarea class="form-control" name="description" rows="3" maxlength="3000">${esc(t?.description)}</textarea></div>
-      <div class="row g-2 mb-2">
-        <div class="col-6"><label class="form-label">Due date *</label><input type="date" class="form-control" name="due" required min="${edit ? '' : todayStr()}" value="${t ? (t.currentDue || t.initialDue) : addDays(todayStr(), 3)}"></div>
-        <div class="col-6"><label class="form-label">Priority</label><select class="form-select" name="priority">
-          ${Object.entries(PRIORITY).map(([k, [l]]) => `<option value="${k}" ${t?.priority === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-      </div>
+      <div class="mb-2"><label class="form-label">Task title *</label><input class="form-control" name="title" required maxlength="200" value="${esc(t?.title)}"></div>
+      <div class="mb-2"><label class="form-label">Details</label><textarea class="form-control" name="description" rows="3" maxlength="3000">${esc(t?.description)}</textarea></div>
+      <div class="mb-2"><label class="form-label">Priority</label><select class="form-select" name="priority">
+        ${Object.entries(PRIORITY).map(([k, [l]]) => `<option value="${k}" ${t?.priority === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       ${edit ? `<div class="mb-3"><label class="form-label">Assignee</label><select class="form-select" name="assignee">${personOptions(t.assigneeUid, { onlyActive: true })}</select></div>`
-      : `<label class="form-label">Kis ko dena hai? * <span class="text-muted small">(aik se zyada select kar sakte hain — har aik ko alag task jayega)</span></label>
-      <input class="form-control form-control-sm mb-1" placeholder="Naam search karein…" id="asSearch">
-      <div class="border rounded p-2 mb-3" style="max-height:220px;overflow:auto" id="asList">
+      : `<label class="form-label">Assign to * <span class="text-muted small">(you can pick several — each gets a separate task)</span></label>
+      <input class="form-control form-control-sm mb-1" placeholder="Search name…" id="asSearch">
+      <div class="border rounded p-2 mb-2" style="max-height:220px;overflow:auto" id="asList">
         ${users.map(u => `<div class="form-check" data-n="${esc((u.name + ' ' + (u.department || '')).toLowerCase())}">
           <input class="form-check-input" type="checkbox" name="assignees" value="${u.id}" id="as_${u.id}">
           <label class="form-check-label" for="as_${u.id}">${esc(u.name)} <span class="text-muted small">${esc(u.department || '')} ${esc(u.designation || '')}</span></label></div>`).join('')}
-      </div>`}
-      <button class="btn btn-primary w-100" type="submit">${edit ? 'Changes save karein' : 'Task assign karein'}</button>
+      </div>
+      ${fileInput()}
+      <div class="alert alert-light border small py-2"><i class="bi bi-calendar-check"></i> The assignee will set the target date when they accept the task.</div>`}
+      <button class="btn btn-primary w-100" type="submit">${edit ? 'Save changes' : 'Assign task'}</button>
     </form>`;
-  openModal(edit ? `Edit ${esc(t.taskNo)}` : '<i class="bi bi-plus-circle"></i> Naya Task', html);
+  openModal(edit ? `Edit ${esc(t.taskNo)}` : '<i class="bi bi-plus-circle"></i> New Task', html);
   $('#asSearch')?.addEventListener('input', e => {
     const q = e.target.value.toLowerCase();
     $$('#asList .form-check').forEach(el => el.classList.toggle('d-none', !el.dataset.n.includes(q)));
@@ -549,38 +621,42 @@ function openTaskForm(t = null) {
     const btn = e.target.querySelector('button[type=submit]');
     if (edit) await busy(btn, () => saveEdit(t, f)).then(closeModal).catch(() => {});
     else {
-      if (!f.assignees?.length) { toast('Kam az kam aik assignee select karein', 'warning'); return; }
-      await busy(btn, () => createTasks(f)).then(n => { closeModal(); toast(`${n} task assign ho gaye ✔`, 'success'); }).catch(() => {});
+      if (!f.assignees?.length) { toast('Select at least one assignee', 'warning'); return; }
+      await busy(btn, async () => createTasks(f, await prepareFiles(e.target)))
+        .then(n => { closeModal(); toast(`${n} task${n > 1 ? 's' : ''} assigned ✔`, 'success'); }).catch(() => {});
     }
   };
 }
 
-async function createTasks(f) {
+async function createTasks(f, prepared = []) {
   const now = Date.now();
   const today = todayStr();
   const counter = doc(db, 'counters', 'tasks');
+  // reserve ids first so attachments can point to their task
+  const refs = f.assignees.map(() => doc(collection(db, 'tasks')));
+  const filesByTask = [];
+  for (const ref of refs) filesByTask.push(prepared.length ? await saveFiles(prepared, ref.id) : []);
   const created = await runTransaction(db, async tx => {
     const c = await tx.get(counter);
     let n = c.exists() ? c.data().n || 0 : 0;
     const out = [];
-    for (const uid of f.assignees) {
+    f.assignees.forEach((uid, i) => {
       const u = S.users.get(uid);
       n++;
-      const ref = doc(collection(db, 'tasks'));
       const data = {
         taskNo: `T-${String(n).padStart(4, '0')}`, title: f.title, description: f.description || '', priority: f.priority || 'normal',
         assignerUid: S.uid, assignerName: S.me.name, assigneeUid: uid, assigneeName: u?.name || '', assigneeDept: u?.department || '',
-        status: 'pending', createdAt: serverTimestamp(), createdDate: today, initialDue: f.due, currentDue: f.due,
+        status: 'pending', createdAt: serverTimestamp(), createdDate: today, initialDue: null, currentDue: null,
         updatesCount: 0, lastRemarks: '', lastUpdateAt: null, lastUpdateBy: '', completedDate: null, daysTaken: null,
-        history: [{ type: 'created', by: S.uid, byName: S.me.name, at: now, dueDate: f.due, remarks: f.description || '' }],
+        history: [{ type: 'created', by: S.uid, byName: S.me.name, at: now, remarks: f.description || '', files: filesByTask[i] }],
       };
-      tx.set(ref, data);
-      out.push({ id: ref.id, ...data });
-    }
+      tx.set(refs[i], data);
+      out.push({ id: refs[i].id, ...data });
+    });
     tx.set(counter, { n }, { merge: true });
     return out;
   });
-  await Promise.all(created.map(t => notify(t.assigneeUid, t, 'assigned', `Aap ko naya task mila: "${t.title}" (due ${fmtDate(t.initialDue)})`)));
+  await Promise.all(created.map(t => notify(t.assigneeUid, t, 'assigned', `New task: "${t.title}". Please set your target date.`)));
   return created.length;
 }
 
@@ -588,10 +664,8 @@ async function saveEdit(t, f) {
   const changes = [];
   const upd = {};
   if (f.title !== t.title) { upd.title = f.title; changes.push('title'); }
-  if ((f.description || '') !== (t.description || '')) { upd.description = f.description; changes.push('tafseel'); }
+  if ((f.description || '') !== (t.description || '')) { upd.description = f.description; changes.push('details'); }
   if (f.priority !== (t.priority || 'normal')) { upd.priority = f.priority; changes.push(`priority: ${PRIORITY[f.priority][0]}`); }
-  const curDue = t.currentDue || t.initialDue;
-  if (f.due !== curDue) { upd.currentDue = f.due; changes.push(`due date: ${fmtDate(f.due)}`); }
   let newAssignee = null;
   if (f.assignee && f.assignee !== t.assigneeUid) {
     const u = S.users.get(f.assignee);
@@ -600,13 +674,13 @@ async function saveEdit(t, f) {
     changes.push(`assignee: ${t.assigneeName} → ${u.name}`);
   }
   if (!changes.length) return;
-  upd.history = arrayUnion({ type: 'edit', by: S.uid, byName: S.me.name, at: Date.now(), dueDate: f.due, prevDue: curDue, remarks: 'Task edit: ' + changes.join(', ') });
+  upd.history = arrayUnion({ type: 'edit', by: S.uid, byName: S.me.name, at: Date.now(), remarks: 'Task edited: ' + changes.join(', ') });
   await updateDoc(doc(db, 'tasks', t.id), upd);
   const nt = { ...t, ...upd };
   if (newAssignee) {
-    await notify(newAssignee.id, nt, 'assigned', `Aap ko task diya gaya: "${nt.title}" (due ${fmtDate(f.due)})`);
-    await notify(t.assigneeUid, nt, 'edit', `Task "${t.title}" ab ${newAssignee.name} ko de diya gaya`);
-  } else await notify(t.assigneeUid, nt, 'edit', `Task mein tabdeeli: ${changes.join(', ')}`);
+    await notify(newAssignee.id, nt, 'assigned', `Task assigned to you: "${nt.title}". Please set your target date.`);
+    await notify(t.assigneeUid, nt, 'edit', `Task "${t.title}" was reassigned to ${newAssignee.name}`);
+  } else await notify(t.assigneeUid, nt, 'edit', `Task changed: ${changes.join(', ')}`);
 }
 
 // ---------------------------------------------------------------- task detail
@@ -620,7 +694,7 @@ function openTask(id) {
   openModal('Task', '<div class="text-center p-4"><div class="spinner-border text-primary"></div></div>');
   let first = true;
   taskUnsub = onSnapshot(doc(db, 'tasks', id), snap => {
-    if (!snap.exists()) { $('#modalBody').innerHTML = '<div class="alert alert-warning">Yeh task delete ho chuka hai.</div>'; return; }
+    if (!snap.exists()) { $('#modalBody').innerHTML = '<div class="alert alert-warning">This task has been deleted.</div>'; return; }
     const t = normTask(snap);
     curTask = t;
     // don't wipe a half-typed remark on live refresh
@@ -632,7 +706,7 @@ function openTask(id) {
 }
 
 function histLabel(h) {
-  return { created: 'Task assign kiya', update: 'Update', done: 'Task DONE kiya', reopen: 'Task dobara khola', comment: 'Remark', edit: 'Edit', transfer: 'Transfer' }[h.type] || h.type;
+  return { created: 'Task assigned', update: 'Update', done: 'Marked DONE', reopen: 'Reopened', comment: 'Remark', edit: 'Edit', transfer: 'Transfer' }[h.type] || h.type;
 }
 
 function renderTaskDetail(t) {
@@ -641,38 +715,50 @@ function renderTaskDetail(t) {
   const isAssignee = t.assigneeUid === S.uid;
   const isAssigner = t.assignerUid === S.uid || S.me.role === 'superadmin';
   const [pl, pc] = PRIORITY[t.priority] || PRIORITY.normal;
-  const due = t.currentDue || t.initialDue;
+  const due = t.currentDue || t.initialDue || '';
   $('#modalTitle').innerHTML = `<span class="text-muted small">${esc(t.taskNo)}</span> ${esc(t.title)}`;
   const hist = [...t.history].sort((a, b) => (b.at || 0) - (a.at || 0));
+  // target-date log: every date the assignee committed, oldest first
+  const dateLog = [...t.history].filter(h => h.type === 'update' && h.dueDate && h.dueDate !== h.prevDue).sort((a, b) => (a.at || 0) - (b.at || 0));
   $('#modalBody').innerHTML = `
-    <div id="liveNote" class="alert alert-info py-1 small d-none">Is task par nayi update aayi hai — save ke baad nazar aayegi.</div>
+    <div id="liveNote" class="alert alert-info py-1 small d-none">This task has a new update — it will show after you save.</div>
     ${t.description ? `<p style="white-space:pre-wrap">${esc(t.description)}</p>` : ''}
     <div class="info-grid">
-      <div><small>Status</small><span class="${done ? 'text-success' : m.isOverdue ? 'text-danger' : ''}">${done ? 'Completed' : m.isOverdue ? 'Overdue' : 'Pending'}</span></div>
+      <div><small>Status</small><span class="${done ? 'text-success' : m.isOverdue ? 'text-danger' : ''}">${done ? 'Completed' : !due ? 'Waiting for target date' : m.isOverdue ? 'Overdue' : 'Pending'}</span></div>
       <div><small>Assigner</small><span>${esc(t.assignerName)}</span></div>
       <div><small>Assignee</small><span>${esc(t.assigneeName)}</span></div>
       <div><small>Priority</small><span class="chip ${pc}">${pl}</span></div>
-      <div><small>Diya gaya</small><span>${fmtDate(t.createdDate)}</span></div>
-      <div><small>Pehli due date</small><span>${fmtDate(t.initialDue)}</span></div>
-      <div><small>Mojooda due date</small><span>${fmtDate(due)}</span></div>
-      ${done ? `<div><small>Done ki tareekh</small><span>${fmtDate(t.completedDate)}</span></div>
-        <div><small>Kitne din lage</small><span>${m.daysTaken} din</span></div>
-        <div><small>On time?</small><span class="${m.onTimeFirst ? 'text-success' : 'text-danger'}">${m.onTimeFirst ? 'Haan' : m.lateDays + ' din late'}</span></div>`
-      : `<div><small>Pending din</small><span>${m.pendingDays} din</span></div>
-        <div><small>Overdue</small><span class="${m.isOverdue ? 'text-danger' : ''}">${m.overdueDays} din</span></div>`}
-      <div><small>Updates / due date badli</small><span>${m.updates} / ${m.dueChanges}x</span></div>
+      <div><small>Assigned on</small><span>${fmtDate(t.createdDate)}</span></div>
+      <div><small>First target date</small><span>${fmtDate(t.initialDue)}</span></div>
+      <div><small>Current target date</small><span>${fmtDate(due)}</span></div>
+      <div><small>Target date changed</small><span class="${m.dueChanges ? 'text-warning' : ''}">${m.dueChanges} time${m.dueChanges === 1 ? '' : 's'}</span></div>
+      ${done ? `<div><small>Completed on</small><span>${fmtDate(t.completedDate)}</span></div>
+        <div><small>Days taken</small><span>${m.daysTaken} days</span></div>
+        <div><small>On time?</small><span class="${m.onTimeFirst ? 'text-success' : 'text-danger'}">${m.onTimeFirst ? 'Yes' : m.lateDays + ' days late'}</span></div>`
+      : `<div><small>Pending since assigned</small><span>${m.pendingDays} days</span></div>
+        <div><small>Overdue</small><span class="${m.isOverdue ? 'text-danger' : ''}">${m.overdueDays} days</span></div>`}
+      <div><small>Updates</small><span>${m.updates}</span></div>
     </div>
+
+    ${dateLog.length ? `<h6 class="mb-1"><i class="bi bi-calendar-event"></i> Target date history</h6>
+    <div class="table-wrap"><table class="table table-sm tbl-cards mb-0">
+      <thead><tr><th>#</th><th>Given on</th><th>Target date</th><th>Remarks</th></tr></thead>
+      <tbody>${dateLog.map((h, i) => `<tr><td data-label="#">${i + 1}${i ? ' <span class="chip warn">changed</span>' : ' <span class="chip">first</span>'}</td>
+        <td data-label="Given on">${new Date(h.at).toLocaleString()}</td>
+        <td data-label="Target date">${h.prevDue ? `<s class="text-muted">${fmtDate(h.prevDue)}</s> → ` : ''}<b>${fmtDate(h.dueDate)}</b></td>
+        <td data-label="Remarks">${esc(h.remarks)}</td></tr>`).join('')}</tbody></table></div>` : ''}
 
     ${!done && isAssignee ? `
     <div class="action-box">
-      <div class="fw-semibold mb-2"><i class="bi bi-pencil-square"></i> Apni update dein</div>
+      <div class="fw-semibold mb-2"><i class="bi bi-pencil-square"></i> ${due ? 'Give your update' : 'Accept the task: set your target date'}</div>
       <form id="updForm">
         <div class="row g-2">
-          <div class="col-sm-4"><label class="form-label">Nayi due date</label><input type="date" class="form-control" name="due" value="${due}" required></div>
-          <div class="col-sm-8"><label class="form-label">Remarks *</label><textarea class="form-control" name="remarks" rows="2" required maxlength="2000" placeholder="Kaam kahan tak pohncha?"></textarea></div>
+          <div class="col-sm-4"><label class="form-label">${due ? 'Target date' : 'I will finish by *'}</label><input type="date" class="form-control" name="due" value="${due}" min="${due ? '' : todayStr()}" required></div>
+          <div class="col-sm-8"><label class="form-label">Remarks *</label><textarea class="form-control" name="remarks" rows="2" required maxlength="2000" placeholder="What is the progress?"></textarea></div>
         </div>
+        ${fileInput()}
         <div class="d-flex flex-wrap gap-2 mt-2">
-          <button class="btn btn-primary flex-fill" type="submit"><i class="bi bi-save"></i> Update save karein</button>
+          <button class="btn btn-primary flex-fill" type="submit"><i class="bi bi-save"></i> Save update</button>
           <button class="btn btn-success flex-fill" type="button" id="doneBtn"><i class="bi bi-check2-circle"></i> Task Done</button>
         </div>
       </form>
@@ -680,22 +766,22 @@ function renderTaskDetail(t) {
 
     ${isAssigner && !isAssignee && !done ? `
     <div class="action-box">
-      <div class="fw-semibold mb-2"><i class="bi bi-chat-dots"></i> Assignee ko remark bhejein</div>
+      <div class="fw-semibold mb-2"><i class="bi bi-chat-dots"></i> Send a remark to the assignee</div>
       <form id="cmtForm"><textarea class="form-control mb-2" name="remarks" rows="2" required maxlength="2000"></textarea>
-        <div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-primary flex-fill" type="submit">Remark bhejein</button>
-        <button class="btn btn-outline-success flex-fill" type="button" id="doneBtn2"><i class="bi bi-check2-circle"></i> Main khud Done mark karun</button></div></form>
+        ${fileInput()}
+        <div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-primary flex-fill" type="submit">Send remark</button>
+        <button class="btn btn-outline-success flex-fill" type="button" id="doneBtn2"><i class="bi bi-check2-circle"></i> Mark Done myself</button></div></form>
     </div>` : ''}
 
     ${isAssigner && done ? `
     <div class="action-box">
-      <form id="reopenForm"><label class="form-label">Kaam theek nahi hua? Wajah likh kar dobara kholein</label>
+      <form id="reopenForm"><label class="form-label">Not done properly? Write the reason and reopen</label>
         <textarea class="form-control mb-2" name="remarks" rows="2" required maxlength="2000"></textarea>
-        <div class="row g-2 align-items-end"><div class="col-6"><label class="form-label">Nayi due date</label><input type="date" class="form-control" name="due" value="${addDays(todayStr(), 2)}" required></div>
-        <div class="col-6"><button class="btn btn-warning w-100" type="submit"><i class="bi bi-arrow-counterclockwise"></i> Reopen</button></div></div></form>
+        <button class="btn btn-warning w-100" type="submit"><i class="bi bi-arrow-counterclockwise"></i> Reopen</button></form>
     </div>` : ''}
 
     <div class="d-flex justify-content-between align-items-center mb-2">
-      <h6 class="mb-0"><i class="bi bi-clock-history"></i> Pura record (${hist.length})</h6>
+      <h6 class="mb-0"><i class="bi bi-clock-history"></i> Full record (${hist.length})</h6>
       ${isAssigner ? `<div class="btn-group btn-group-sm">
         <button class="btn btn-outline-secondary no-busy" id="editBtn"><i class="bi bi-pencil"></i> Edit</button>
         <button class="btn btn-outline-danger no-busy" id="delBtn"><i class="bi bi-trash"></i></button></div>` : ''}
@@ -703,86 +789,100 @@ function renderTaskDetail(t) {
     <div class="timeline">
       ${hist.map(h => `<div class="tl-item ${h.type}">
         <div class="h"><b>${histLabel(h)}</b> · ${esc(h.byName)} · ${h.at ? new Date(h.at).toLocaleString() : ''}
-          ${h.dueDate && (h.type !== 'update' || h.dueDate !== h.prevDue) && h.type !== 'comment' && h.type !== 'done'
-            ? ` · <span class="chip ${h.prevDue && h.dueDate !== h.prevDue ? 'warn' : 'grey'}">Due: ${h.prevDue && h.dueDate !== h.prevDue ? fmtDate(h.prevDue) + ' → ' : ''}${fmtDate(h.dueDate)}</span>` : ''}</div>
+          ${h.type === 'update' && h.dueDate && h.dueDate !== h.prevDue
+            ? ` · <span class="chip ${h.prevDue ? 'warn' : ''}">${h.prevDue ? 'Target date: ' + fmtDate(h.prevDue) + ' → ' : 'Target date set: '}${fmtDate(h.dueDate)}</span>` : ''}</div>
         ${h.remarks ? `<div class="b">${esc(h.remarks)}</div>` : ''}
+        ${fileLinks(h.files)}
       </div>`).join('')}
     </div>`;
 
+  $$('#modalBody .file-link').forEach(b => b.onclick = () => openFile(b.dataset.file));
   $('#updForm')?.addEventListener('submit', async e => {
     e.preventDefault();
     const f = readForm(e.target);
-    await busy(e.target.querySelector('button[type=submit]'), () => assigneeUpdate(t, f.due, f.remarks)).then(() => { e.target.reset(); setTimeout(rerenderTask, 1000); }).catch(() => {});
+    await busy(e.target.querySelector('button[type=submit]'), async () => assigneeUpdate(t, f.due, f.remarks, await prepareFiles(e.target)))
+      .then(() => { e.target.reset(); setTimeout(rerenderTask, 1000); }).catch(() => {});
   });
   const doneHandler = async btn => {
-    const remarks = ($('#updForm [name=remarks]') || $('#cmtForm [name=remarks]'))?.value.trim();
-    if (!remarks) { toast('Done karne se pehle remarks likhein (kya kaam hua)', 'warning'); return; }
-    if (!(await askConfirm(`Kya "<b>${esc(t.title)}</b>" mukammal ho gaya? Yeh Completed tab mein chala jayega.`, 'Haan, Done'))) return;
-    await busy(btn, () => markDone(t, remarks), '✔ Done').catch(() => {});
+    const form = $('#updForm') || $('#cmtForm');
+    const remarks = form?.querySelector('[name=remarks]').value.trim();
+    if (!remarks) { toast('Write remarks before marking Done (what was done)', 'warning'); return; }
+    if (!(await askConfirm(`Is "<b>${esc(t.title)}</b>" complete? It will move to the Completed tab.`, 'Yes, Done'))) return;
+    await busy(btn, async () => markDone(t, remarks, await prepareFiles(form)), '✔ Done').catch(() => {});
   };
   $('#doneBtn')?.addEventListener('click', e => doneHandler(e.currentTarget));
   $('#doneBtn2')?.addEventListener('click', e => doneHandler(e.currentTarget));
   $('#cmtForm')?.addEventListener('submit', async e => {
     e.preventDefault();
     const f = readForm(e.target);
-    await busy(e.target.querySelector('button[type=submit]'), () => addComment(t, f.remarks), '✔ Bhej diya').then(() => { e.target.reset(); setTimeout(rerenderTask, 1000); }).catch(() => {});
+    await busy(e.target.querySelector('button[type=submit]'), async () => addComment(t, f.remarks, await prepareFiles(e.target)), '✔ Sent')
+      .then(() => { e.target.reset(); setTimeout(rerenderTask, 1000); }).catch(() => {});
   });
   $('#reopenForm')?.addEventListener('submit', async e => {
     e.preventDefault();
     const f = readForm(e.target);
-    await busy(e.target.querySelector('button[type=submit]'), () => reopenTask(t, f.remarks, f.due)).catch(() => {});
+    await busy(e.target.querySelector('button[type=submit]'), () => reopenTask(t, f.remarks)).catch(() => {});
   });
   $('#editBtn')?.addEventListener('click', () => openTaskForm(t));
   $('#delBtn')?.addEventListener('click', async () => {
-    if (!(await askConfirm(`Task "<b>${esc(t.title)}</b>" aur iska pura record hamesha ke liye delete ho jayega. Pakka?`, 'Delete'))) return;
-    try { await deleteDoc(doc(db, 'tasks', t.id)); closeModal(); toast('Task delete ho gaya', 'secondary'); S.completed?.delete(t.id); }
-    catch (e) { toast(esc(friendlyError(e)), 'danger'); }
+    if (!(await askConfirm(`Task "<b>${esc(t.title)}</b>" and its full record will be deleted permanently. Are you sure?`, 'Delete'))) return;
+    try {
+      await deleteDoc(doc(db, 'tasks', t.id));
+      const ids = t.history.flatMap(h => (h.files || []).map(f => f.id));
+      await Promise.all(ids.map(id => deleteDoc(doc(db, 'files', id)).catch(() => {})));
+      closeModal(); toast('Task deleted', 'secondary'); S.completed?.delete(t.id);
+    } catch (e) { toast(esc(friendlyError(e)), 'danger'); }
   });
 }
 
-async function assigneeUpdate(t, newDue, remarks) {
-  const prevDue = t.currentDue || t.initialDue;
-  await updateDoc(doc(db, 'tasks', t.id), {
+async function assigneeUpdate(t, newDue, remarks, prepared = []) {
+  const prevDue = t.currentDue || t.initialDue || null;
+  const files = await saveFiles(prepared, t.id);
+  const upd = {
     currentDue: newDue,
-    history: arrayUnion({ type: 'update', by: S.uid, byName: S.me.name, at: Date.now(), dueDate: newDue, prevDue, remarks }),
+    history: arrayUnion({ type: 'update', by: S.uid, byName: S.me.name, at: Date.now(), dueDate: newDue, prevDue, remarks, files }),
     updatesCount: increment(1), lastUpdateAt: serverTimestamp(), lastUpdateBy: S.me.name, lastRemarks: remarks,
-  });
-  const dueTxt = newDue !== prevDue ? `Due date ${fmtDate(prevDue)} → ${fmtDate(newDue)}. ` : '';
-  await notify(t.assignerUid, t, 'update', `${dueTxt}Remarks: ${remarks}`);
+  };
+  if (!t.initialDue) upd.initialDue = newDue; // first committed date
+  await updateDoc(doc(db, 'tasks', t.id), upd);
+  const dueTxt = !prevDue ? `Target date set: ${fmtDate(newDue)}. ` : newDue !== prevDue ? `Target date changed ${fmtDate(prevDue)} → ${fmtDate(newDue)}. ` : '';
+  await notify(t.assignerUid, t, 'update', `${dueTxt}Remarks: ${remarks}${files.length ? ` (${files.length} attachment${files.length > 1 ? 's' : ''})` : ''}`);
 }
 
-async function markDone(t, remarks) {
+async function markDone(t, remarks, prepared = []) {
   const today = todayStr();
+  const files = await saveFiles(prepared, t.id);
   await updateDoc(doc(db, 'tasks', t.id), {
     status: 'done', completedDate: today, completedAt: serverTimestamp(), daysTaken: Math.max(0, daysBetween(t.createdDate, today)),
-    history: arrayUnion({ type: 'done', by: S.uid, byName: S.me.name, at: Date.now(), remarks }),
+    history: arrayUnion({ type: 'done', by: S.uid, byName: S.me.name, at: Date.now(), remarks, files }),
     lastUpdateAt: serverTimestamp(), lastUpdateBy: S.me.name, lastRemarks: remarks,
   });
   S.completed = null; S.reportTasks = null;
   const to = t.assigneeUid === S.uid ? t.assignerUid : t.assigneeUid;
   await notify(to, t, 'done', `Task DONE: "${t.title}" — ${remarks}`);
   closeModal();
-  toast('Task Completed tab mein chala gaya ✔', 'success');
+  toast('Task moved to Completed ✔', 'success');
 }
 
-async function addComment(t, remarks) {
+async function addComment(t, remarks, prepared = []) {
+  const files = await saveFiles(prepared, t.id);
   await updateDoc(doc(db, 'tasks', t.id), {
-    history: arrayUnion({ type: 'comment', by: S.uid, byName: S.me.name, at: Date.now(), remarks }),
+    history: arrayUnion({ type: 'comment', by: S.uid, byName: S.me.name, at: Date.now(), remarks, files }),
     lastUpdateAt: serverTimestamp(), lastUpdateBy: S.me.name, lastRemarks: remarks,
   });
-  await notify(t.assigneeUid, t, 'comment', `Remark: ${remarks}`);
+  await notify(t.assigneeUid, t, 'comment', `Remark: ${remarks}${files.length ? ` (${files.length} attachment${files.length > 1 ? 's' : ''})` : ''}`);
 }
 
-async function reopenTask(t, remarks, due) {
+async function reopenTask(t, remarks) {
   await updateDoc(doc(db, 'tasks', t.id), {
-    status: 'pending', completedDate: null, completedAt: null, daysTaken: null, currentDue: due,
-    history: arrayUnion({ type: 'reopen', by: S.uid, byName: S.me.name, at: Date.now(), dueDate: due, prevDue: t.currentDue || t.initialDue, remarks }),
+    status: 'pending', completedDate: null, completedAt: null, daysTaken: null,
+    history: arrayUnion({ type: 'reopen', by: S.uid, byName: S.me.name, at: Date.now(), remarks }),
     lastUpdateAt: serverTimestamp(), lastUpdateBy: S.me.name, lastRemarks: remarks,
   });
   S.completed?.delete(t.id); S.reportTasks = null;
-  await notify(t.assigneeUid, t, 'reopen', `Task dobara khola gaya (due ${fmtDate(due)}): ${remarks}`);
+  await notify(t.assigneeUid, t, 'reopen', `Task reopened: ${remarks}. Please give a new target date.`);
   closeModal();
-  toast('Task dobara pending mein aa gaya', 'warning');
+  toast('Task is pending again', 'warning');
   if (currentPage() === 'completed') renderCompleted($('#content'));
 }
 
@@ -805,7 +905,7 @@ function table(headers, rows, { foot = null, nums = [], name = 'report' } = {}) 
   const td = (v, i) => `<td data-label="${esc(headers[i])}" class="${nums.includes(i) ? 'num' : ''}">${v && v.html ? v.html : esc(v)}</td>`;
   return `<div class="table-wrap"><table class="table table-hover tbl-cards">
     <thead><tr>${headers.map((h, i) => `<th class="${nums.includes(i) ? 'num' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
-    <tbody>${rows.length ? rows.map(r => `<tr>${r.map(td).join('')}</tr>`).join('') : `<tr><td colspan="${headers.length}" class="text-center text-muted" data-label="">Koi data nahi</td></tr>`}</tbody>
+    <tbody>${rows.length ? rows.map(r => `<tr>${r.map(td).join('')}</tr>`).join('') : `<tr><td colspan="${headers.length}" class="text-center text-muted" data-label="">No data</td></tr>`}</tbody>
     ${foot ? `<tfoot><tr>${foot.map(td).join('')}</tr></tfoot>` : ''}</table></div>`;
 }
 const plain = v => (v && v.html ? v.text ?? v.html.replace(/<[^>]+>/g, '') : v);
@@ -822,7 +922,7 @@ function downloadCSV() {
 
 const REPORT_TABS = {
   assignee: 'Assignee-wise', assigner: 'Assigner-wise', pending: 'Pending', overdue: 'Overdue',
-  weekly: 'Weekly', monthly: 'Monthly', completed: 'Completed list', person: 'Aik shakhs',
+  weekly: 'Weekly', monthly: 'Monthly', completed: 'Completed list', person: 'One person',
 };
 
 async function renderReports(c, force = false) {
@@ -836,7 +936,7 @@ async function renderReports(c, force = false) {
   c.innerHTML = `
     <div class="page-head"><h4>Reports</h4>
       <div class="d-flex gap-2 no-print">
-        <button class="btn btn-outline-secondary btn-sm no-busy" id="rRefresh" title="Data dobara load karein"><i class="bi bi-arrow-clockwise"></i></button>
+        <button class="btn btn-outline-secondary btn-sm no-busy" id="rRefresh" title="Reload data"><i class="bi bi-arrow-clockwise"></i></button>
         <button class="btn btn-outline-success btn-sm no-busy" id="rCsv"><i class="bi bi-file-earmark-spreadsheet"></i> Excel (CSV)</button>
         <button class="btn btn-outline-primary btn-sm no-busy" onclick="window.print()"><i class="bi bi-printer"></i> Print / PDF</button>
       </div></div>
@@ -849,16 +949,16 @@ async function renderReports(c, force = false) {
   $('#rRefresh').onclick = () => renderReports(c, true);
   $('#rCsv').onclick = downloadCSV;
 
-  const deptSel = depts.length ? `<select class="form-select" id="rDept"><option value="">Sab departments</option>${depts.map(d => `<option ${d === R.dept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>` : '';
+  const deptSel = depts.length ? `<select class="form-select" id="rDept"><option value="">All departments</option>${depts.map(d => `<option ${d === R.dept ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>` : '';
   const rangeF = `<input type="date" class="form-control" id="rFrom" value="${R.from}" title="Se"><input type="date" class="form-control" id="rTo" value="${R.to}" title="Tak">
-    <select class="form-select" id="rQuick"><option value="">Jaldi chunein…</option><option value="tw">Is hafte</option><option value="lw">Pichla hafta</option>
-    <option value="tm">Is mahine</option><option value="lm">Pichla mahina</option><option value="ty">Is saal</option><option value="all">Shuru se ab tak</option></select>`;
+    <select class="form-select" id="rQuick"><option value="">Quick pick…</option><option value="tw">This week</option><option value="lw">Last week</option>
+    <option value="tm">This month</option><option value="lm">Last month</option><option value="ty">This year</option><option value="all">All time</option></select>`;
   const fx = {
     assignee: rangeF + deptSel, assigner: rangeF + deptSel, completed: rangeF + deptSel,
     pending: deptSel, overdue: deptSel,
-    weekly: `<input type="date" class="form-control" id="rWeek" value="${R.week}" title="Hafte ka koi din">` + deptSel,
+    weekly: `<input type="date" class="form-control" id="rWeek" value="${R.week}" title="Any day of the week">` + deptSel,
     monthly: `<input type="month" class="form-control" id="rMonth" value="${R.month}">` + deptSel,
-    person: `<select class="form-select" id="rPerson"><option value="">Shakhs chunein…</option>${personOptions(R.person)}</select>` + rangeF,
+    person: `<select class="form-select" id="rPerson"><option value="">Choose a person…</option>${personOptions(R.person)}</select>` + rangeF,
   }[R.tab];
   $('#rFilters').innerHTML = fx;
   const rerun = () => drawReport();
@@ -891,7 +991,7 @@ function statTiles(items) {
 }
 
 function groupTable(rep, label, name) {
-  const headers = [label, 'Naye diye', 'Completed', 'Pending', 'Overdue', 'On time %', 'Avg din (done)', 'Due date badli', 'Updates', 'Sab se purana pending (din)', 'Completion %'];
+  const headers = [label, 'New assigned', 'Completed', 'Pending', 'Overdue', 'On time %', 'Avg days (done)', 'Date changes', 'Updates', 'Oldest pending (days)', 'Completion %'];
   const row = r => [r.name, r.assigned, r.completed, r.pending, r.overdue ? { html: `<span class="text-danger fw-semibold">${r.overdue}</span>`, text: r.overdue } : 0,
     r.completed ? r.onTimePct + '%' : '-', (r.completed ? r.avgDaysTaken : '-'), r.dueChanges, r.updates, r.oldestPending || '-',
     { html: `<div class="d-flex align-items-center gap-2 justify-content-end"><div class="bar flex-grow-1"><span style="width:${r.completionPct}%"></span></div>${r.completionPct}%</div>`, text: r.completionPct + '%' }];
@@ -905,19 +1005,19 @@ function taskRows(list, today = todayStr()) {
       t.status === 'done' ? fmtDate(t.completedDate) : '-', m.ageDays, m.overdueDays || (t.status === 'done' ? m.lateDays : 0), m.dueChanges, m.updates, t.lastRemarks || ''];
   });
 }
-const TASK_HEADERS = ['No', 'Task', 'Assigner', 'Assignee', 'Department', 'Diya', 'Pehli due', 'Mojooda due', 'Done', 'Din (pending/laga)', 'Overdue/late din', 'Due badli', 'Updates', 'Akhri remarks'];
+const TASK_HEADERS = ['No', 'Task', 'Assigner', 'Assignee', 'Department', 'Diya', 'First target', 'Current target', 'Done', 'Days (pending/taken)', 'Overdue/late days', 'Date changes', 'Updates', 'Last remarks'];
 const TASK_NUMS = [9, 10, 11, 12];
 
 function periodBlock(tasks, from, to, label, trendPeriods, trendLabel) {
   const a = groupReport(tasks, 'assignee', from, to);
   const tr = trend(tasks, trendPeriods);
   const tot = a.total;
-  const trendTbl = `<h6 class="mt-3">${trendLabel}</h6>` + table(['Muddat', 'Naye diye', 'Completed', 'Akhir mein pending', 'Avg din', 'On time %'],
+  const trendTbl = `<h6 class="mt-3">${trendLabel}</h6>` + table(['Period', 'New assigned', 'Completed', 'Pending at end', 'Avg days', 'On time %'],
     tr.map(p => [p.label, p.created, p.completed, p.pendingEnd, (p.completed ? p.avgDays : '-'), p.completed ? p.onTimePct + '%' : '-']), { nums: [1, 2, 3, 4, 5], name: 'trend' });
   const mainTbl = groupTable(a, 'Assignee', label.replace(/\s+/g, '-'));
   // main table last so CSV exports it
-  return statTiles([[tot.assigned, 'Naye diye'], [tot.completed, 'Completed', 'ok'], [tot.pending, 'Akhir mein pending'], [tot.overdue, 'Overdue', 'bad'],
-    [tot.completed ? tot.onTimePct + '%' : '-', 'On time'], [tot.completed ? tot.avgDaysTaken : '-', 'Avg din']])
+  return statTiles([[tot.assigned, 'New assigned'], [tot.completed, 'Completed', 'ok'], [tot.pending, 'Pending at end'], [tot.overdue, 'Overdue', 'bad'],
+    [tot.completed ? tot.onTimePct + '%' : '-', 'On time'], [tot.completed ? tot.avgDaysTaken : '-', 'Avg days']])
     + trendTbl.replace(/^/, '') + `<h6 class="mt-3">${label} — assignee-wise</h6>` + mainTbl;
 }
 
@@ -928,22 +1028,22 @@ function drawReport() {
   const body = $('#rBody');
   let html = '';
   let title = REPORT_TABS[R.tab];
-  const rangeTxt = `${R.from ? fmtDate(R.from) : 'Shuru'} se ${R.to ? fmtDate(R.to) : 'ab tak'}`;
+  const rangeTxt = `${R.from ? fmtDate(R.from) : 'Start'} to ${R.to ? fmtDate(R.to) : 'today'}`;
   if (R.tab === 'assignee' || R.tab === 'assigner') {
     const rep = groupReport(tasks, R.tab, R.from, R.to);
     const t = rep.total;
     title += ` report · ${rangeTxt}`;
-    html = statTiles([[t.assigned, 'Naye diye'], [t.completed, 'Completed', 'ok'], [t.pending, 'Pending (muddat ke akhir mein)'], [t.overdue, 'Overdue', 'bad'],
-      [t.completed ? t.onTimePct + '%' : '-', 'On time'], [t.completed ? t.avgDaysTaken : '-', 'Avg din']])
+    html = statTiles([[t.assigned, 'New assigned'], [t.completed, 'Completed', 'ok'], [t.pending, 'Pending (at period end)'], [t.overdue, 'Overdue', 'bad'],
+      [t.completed ? t.onTimePct + '%' : '-', 'On time'], [t.completed ? t.avgDaysTaken : '-', 'Avg days']])
       + groupTable(rep, R.tab === 'assignee' ? 'Assignee' : 'Assigner', `${R.tab}-wise`)
-      + '<div class="small text-muted">Naye diye = is muddat mein diye gaye · Completed = is muddat mein done · Pending/Overdue = muddat ke akhri din ki halat · On time = pehli due date tak done.</div>';
+      + '<div class="small text-muted">New assigned = assigned in this period · Completed = done in this period · Pending/Overdue = status on the last day of the period · On time = done by the first committed date.</div>';
   } else if (R.tab === 'pending' || R.tab === 'overdue') {
     let list = tasks.filter(t => t.status !== 'done');
     if (R.tab === 'overdue') list = list.filter(t => (t.currentDue || t.initialDue) < today);
     list.sort((a, b) => a.createdDate.localeCompare(b.createdDate));
     const age = pendingAgeing(list);
     title += ` tasks · ${fmtDate(today)}`;
-    html = statTiles([[list.length, R.tab === 'overdue' ? 'Overdue' : 'Pending', R.tab === 'overdue' ? 'bad' : ''], ...AGE_BUCKETS.map(b => [age[b], b + ' purane', b.startsWith('30') ? 'bad' : ''])])
+    html = statTiles([[list.length, R.tab === 'overdue' ? 'Overdue' : 'Pending', R.tab === 'overdue' ? 'bad' : ''], ...AGE_BUCKETS.map(b => [age[b], b + ' old', b.startsWith('30') ? 'bad' : ''])])
       + table(TASK_HEADERS, taskRows(list), { nums: TASK_NUMS, name: R.tab });
   } else if (R.tab === 'completed') {
     const list = tasks.filter(t => t.status === 'done' && (!R.from || t.completedDate >= R.from) && (!R.to || t.completedDate <= R.to))
@@ -953,13 +1053,13 @@ function drawReport() {
   } else if (R.tab === 'weekly') {
     const from = weekStart(R.week), to = weekEnd(R.week);
     title = `Weekly report · ${fmtDate(from)} – ${fmtDate(to)}`;
-    html = periodBlock(tasks, from, to, 'Is hafte', lastWeeks(8, R.week), 'Pichle 8 hafte');
+    html = periodBlock(tasks, from, to, 'This week', lastWeeks(8, R.week), 'Last 8 weeks');
   } else if (R.tab === 'monthly') {
     const from = R.month + '-01', to = monthEnd(from);
     title = `Monthly report · ${R.month}`;
-    html = periodBlock(tasks, from, to, 'Is mahine', lastMonths(12, from), 'Pichle 12 mahine');
+    html = periodBlock(tasks, from, to, 'This month', lastMonths(12, from), 'Last 12 months');
   } else if (R.tab === 'person') {
-    if (!R.person) { html = '<div class="empty"><i class="bi bi-person"></i>Upar se shakhs chunein</div>'; lastTable = null; }
+    if (!R.person) { html = '<div class="empty"><i class="bi bi-person"></i>Choose a person above</div>'; lastTable = null; }
     else {
       const u = S.users.get(R.person);
       const mine = S.reportTasks.filter(t => t.assigneeUid === R.person);
@@ -967,8 +1067,8 @@ function drawReport() {
       const list = mine.filter(t => (t.status !== 'done') || ((!R.from || t.completedDate >= R.from) && (!R.to || t.completedDate <= R.to)))
         .sort((a, b) => (a.status === 'done') - (b.status === 'done') || a.createdDate.localeCompare(b.createdDate));
       title = `${u?.name || ''} · ${rangeTxt}`;
-      html = statTiles([[rep.assigned, 'Naye mile'], [rep.completed, 'Completed', 'ok'], [rep.pending, 'Pending'], [rep.overdue, 'Overdue', 'bad'],
-        [rep.completed ? rep.onTimePct + '%' : '-', 'On time'], [rep.completed ? rep.avgDaysTaken : '-', 'Avg din'], [rep.dueChanges, 'Due date badli']])
+      html = statTiles([[rep.assigned, 'New received'], [rep.completed, 'Completed', 'ok'], [rep.pending, 'Pending'], [rep.overdue, 'Overdue', 'bad'],
+        [rep.completed ? rep.onTimePct + '%' : '-', 'On time'], [rep.completed ? rep.avgDaysTaken : '-', 'Avg days'], [rep.dueChanges, 'Date changes']])
         + table(TASK_HEADERS, taskRows(list), { nums: TASK_NUMS, name: slug(u?.name || 'person') });
     }
   }
@@ -987,19 +1087,19 @@ function renderUsers(c) {
       <td data-label="Username">${esc(u.username)}</td>
       <td data-label="Role">${esc(ROLES[u.role]?.label || u.role)}</td>
       <td data-label="Department">${esc(u.department || '-')}</td>
-      <td data-label="Access">${Object.keys(PERM_LABELS).filter(k => p[k]).map(k => `<span class="chip">${{ assign: 'Assign', reports: 'Reports', viewAll: 'Sab dekhe' }[k]}</span>`).join(' ') || '<span class="chip grey">Sirf apne tasks</span>'}</td>
+      <td data-label="Access">${Object.keys(PERM_LABELS).filter(k => p[k]).map(k => `<span class="chip">${{ assign: 'Assign', reports: 'Reports', viewAll: 'View all' }[k]}</span>`).join(' ') || '<span class="chip grey">Own tasks only</span>'}</td>
       <td data-label="Pending" class="num">${pendingOf(u.id)}</td>
-      <td data-label="Status">${u.active === false ? '<span class="chip bad">Band</span>' : '<span class="chip ok">Active</span>'}</td>
+      <td data-label="Status">${u.active === false ? '<span class="chip bad">Disabled</span>' : '<span class="chip ok">Active</span>'}</td>
       <td data-label=""><div class="btn-group btn-group-sm">
         <button class="btn btn-outline-primary no-busy" data-edit="${u.id}"><i class="bi bi-pencil"></i> Edit</button>
-        <button class="btn btn-outline-secondary no-busy" data-transfer="${u.id}" title="Pending tasks kisi aur ko dein"><i class="bi bi-arrow-left-right"></i></button>
+        <button class="btn btn-outline-secondary no-busy" data-transfer="${u.id}" title="Give pending tasks to someone else"><i class="bi bi-arrow-left-right"></i></button>
       </div></td></tr>`;
   }).join('');
   c.innerHTML = `
-    <div class="page-head"><h4>Users & Access</h4><button class="btn btn-primary no-busy" id="addUserBtn"><i class="bi bi-person-plus"></i> Naya User</button></div>
+    <div class="page-head"><h4>Users & Access</h4><button class="btn btn-primary no-busy" id="addUserBtn"><i class="bi bi-person-plus"></i> New User</button></div>
     <div class="alert alert-light border small">
-      <b>Roles:</b> <b>Super Admin</b> = sab kuch (users, access, sab tasks, reports). <b>Admin (Assigner)</b> = task de sakta hai, apne diye hue tasks aur reports dekhta hai.
-      <b>Assignee</b> = sirf apne mile hue tasks par update/done. Har user ki access neeche Edit se kam/zyada ki ja sakti hai.
+      <b>Roles:</b> <b>Super Admin</b> = everything (users, access, all tasks, reports). <b>Admin (Assigner)</b> = assigns tasks, sees the tasks they assigned and reports.
+      <b>Assignee</b> = updates / completes only their own tasks. Each user's access can be changed with Edit below.
     </div>
     <div class="table-wrap"><table class="table table-hover tbl-cards align-middle">
       <thead><tr><th>Naam</th><th>Username</th><th>Role</th><th>Department</th><th>Access</th><th class="num">Pending</th><th>Status</th><th></th></tr></thead>
@@ -1020,23 +1120,23 @@ function openUserForm(u = null) {
   const edit = !!u;
   const role = u?.role || 'user';
   const isSelf = u?.id === S.uid;
-  openModal(edit ? `Edit: ${esc(u.name)}` : '<i class="bi bi-person-plus"></i> Naya User', `
+  openModal(edit ? `Edit: ${esc(u.name)}` : '<i class="bi bi-person-plus"></i> New User', `
     <form id="userForm">
       <div class="row g-2 mb-2">
-        <div class="col-sm-6"><label class="form-label">Pura naam *</label><input class="form-control" name="name" required value="${esc(u?.name)}"></div>
+        <div class="col-sm-6"><label class="form-label">Full name *</label><input class="form-control" name="name" required value="${esc(u?.name)}"></div>
         <div class="col-sm-6"><label class="form-label">Username *</label><input class="form-control" name="username" required autocapitalize="none" pattern="[A-Za-z0-9._\\- ]+" value="${esc(u?.username)}" ${edit ? 'disabled' : ''}>
-          ${edit ? '' : '<div class="form-text">Login ke liye. Sirf English huroof/numbers.</div>'}</div>
-        ${edit ? '' : '<div class="col-sm-6"><label class="form-label">Password * (kam az kam 6)</label><input class="form-control" name="password" required minlength="6"></div>'}
+          ${edit ? '' : '<div class="form-text">Used to sign in. Letters and numbers only.</div>'}</div>
+        ${edit ? '' : '<div class="col-sm-6"><label class="form-label">Password * (min 6)</label><input class="form-control" name="password" required minlength="6"></div>'}
         <div class="col-sm-6"><label class="form-label">Department</label><input class="form-control" name="department" list="deptList" value="${esc(u?.department)}">
           <datalist id="deptList">${[...new Set([...S.users.values()].map(x => x.department).filter(Boolean))].map(d => `<option value="${esc(d)}">`).join('')}</datalist></div>
-        <div class="col-sm-6"><label class="form-label">Designation / Ohda</label><input class="form-control" name="designation" value="${esc(u?.designation)}"></div>
+        <div class="col-sm-6"><label class="form-label">Designation</label><input class="form-control" name="designation" value="${esc(u?.designation)}"></div>
         <div class="col-sm-6"><label class="form-label">Role *</label><select class="form-select" name="role" id="roleSel" ${isSelf ? 'disabled' : ''}>
           ${Object.entries(ROLES).map(([k, r]) => `<option value="${k}" ${k === role ? 'selected' : ''}>${r.label}</option>`).join('')}</select></div>
       </div>
       <label class="form-label">Access</label>
       <div class="border rounded p-2 mb-2" id="permBox">${permBoxes(role, u?.perms)}</div>
       ${edit && !isSelf ? `<div class="form-check form-switch mb-3"><input class="form-check-input" type="checkbox" name="active" id="activeSw" ${u.active !== false ? 'checked' : ''}>
-        <label class="form-check-label" for="activeSw">Account active hai (band karne se yeh login nahi kar sakega)</label></div>` : ''}
+        <label class="form-check-label" for="activeSw">Account active (turn off to block sign-in)</label></div>` : ''}
       <button class="btn btn-primary w-100" type="submit">${edit ? 'Save' : 'User banayein'}</button>
     </form>`);
   $('#roleSel').onchange = e => { $('#permBox').innerHTML = permBoxes(e.target.value, null); };
@@ -1054,14 +1154,14 @@ function openUserForm(u = null) {
         else await createUser(f, data);
       });
       closeModal();
-      toast(edit ? 'User update ho gaya' : `User bana diya. Username: <b>${esc(f.username)}</b>`, 'success', 8000);
+      toast(edit ? 'User updated' : `User created. Username: <b>${esc(f.username)}</b>`, 'success', 8000);
     } catch {}
   };
 }
 
 async function createUser(f, data) {
   const email = emailFor(f.username);
-  if ([...S.users.values()].some(x => x.email === email)) throw Object.assign(new Error('Yeh username pehle se mojood hai.'), { code: 'email-already-in-use' });
+  if ([...S.users.values()].some(x => x.email === email)) throw Object.assign(new Error('This username already exists.'), { code: 'email-already-in-use' });
   const sec = initializeApp(cfg, 'secondary-' + Date.now());
   try {
     const sAuth = getAuth(sec);
@@ -1072,7 +1172,7 @@ async function createUser(f, data) {
       // login exists but has no profile (half-finished earlier attempt): same password repairs it
       if (!String(err.code).includes('email-already-in-use')) throw err;
       try { cred = await signInWithEmailAndPassword(sAuth, email, f.password); }
-      catch { throw Object.assign(new Error('Yeh username pehle se bana hua hai. Wohi password likhein jo pehle diya tha, ya naya username rakhein.'), { code: 'x' }); }
+      catch { throw Object.assign(new Error('This username already exists. Enter the same password used before, or choose a new username.'), { code: 'x' }); }
     }
     await setDoc(doc(db, 'users', cred.user.uid), {
       ...data, username: f.username, username_lc: slug(f.username), email, active: true, createdAt: serverTimestamp(),
@@ -1084,24 +1184,24 @@ async function createUser(f, data) {
 function openTransfer(u) {
   const pend = [...S.allPending.values()].filter(t => t.assigneeUid === u.id);
   openModal(`Pending tasks transfer: ${esc(u.name)}`, `
-    <p>${esc(u.name)} ke paas <b>${pend.length}</b> pending tasks hain. Yeh sab kis ko dene hain? (Record mein transfer likha jayega.)</p>
-    <form id="trForm"><select class="form-select mb-3" name="to" required><option value="">Chunein…</option>${personOptions('', { onlyActive: true })}</select>
-    <button class="btn btn-primary w-100" type="submit" ${pend.length ? '' : 'disabled'}>Transfer karein</button></form>`, 'modal-md');
+    <p>${esc(u.name)} has <b>${pend.length}</b> pending tasks. Who should get them? (The transfer is saved in each task record.)</p>
+    <form id="trForm"><select class="form-select mb-3" name="to" required><option value="">Choose…</option>${personOptions('', { onlyActive: true })}</select>
+    <button class="btn btn-primary w-100" type="submit" ${pend.length ? '' : 'disabled'}>Transfer</button></form>`, 'modal-md');
   $('#trForm').onsubmit = async e => {
     e.preventDefault();
     const to = S.users.get(readForm(e.target).to);
-    if (!to || to.id === u.id) return toast('Kisi aur user ko chunein', 'warning');
+    if (!to || to.id === u.id) return toast('Choose a different user', 'warning');
     await busy(e.target.querySelector('button'), async () => {
       for (let i = 0; i < pend.length; i += 400) {
         const b = writeBatch(db);
         pend.slice(i, i + 400).forEach(t => b.update(doc(db, 'tasks', t.id), {
           assigneeUid: to.id, assigneeName: to.name, assigneeDept: to.department || '',
-          history: arrayUnion({ type: 'transfer', by: S.uid, byName: S.me.name, at: Date.now(), remarks: `${u.name} se ${to.name} ko transfer` }),
+          history: arrayUnion({ type: 'transfer', by: S.uid, byName: S.me.name, at: Date.now(), remarks: `Transferred from ${u.name} to ${to.name}` }),
         }));
         await b.commit();
       }
-      await notify(to.id, { id: pend[0].id, taskNo: '', title: `${pend.length} tasks` }, 'assigned', `${u.name} ke ${pend.length} pending tasks aap ko de diye gaye`);
-    }).then(() => { closeModal(); toast('Transfer ho gaya', 'success'); }).catch(() => {});
+      await notify(to.id, { id: pend[0].id, taskNo: '', title: `${pend.length} tasks` }, 'assigned', `${pend.length} pending tasks of ${u.name} were transferred to you`);
+    }).then(() => { closeModal(); toast('Transfer done', 'success'); }).catch(() => {});
   };
 }
 
@@ -1117,11 +1217,11 @@ function renderProfile(c) {
         ${Object.entries(PERM_LABELS).map(([k, l]) => `<div>${p[k] ? '✅' : '⛔'} ${l}</div>`).join('')}
       </div></div>
       <div class="col-lg-6"><div class="action-box bg-white">
-        <h6><i class="bi bi-key"></i> Password tabdeel karein</h6>
+        <h6><i class="bi bi-key"></i> Change password</h6>
         <form id="pwForm">
-          <input class="form-control mb-2" type="password" name="cur" placeholder="Mojooda password" required autocomplete="current-password">
-          <input class="form-control mb-2" type="password" name="np" placeholder="Naya password (kam az kam 6)" minlength="6" required autocomplete="new-password">
-          <button class="btn btn-primary w-100" type="submit">Password badlein</button>
+          <input class="form-control mb-2" type="password" name="cur" placeholder="Current password" required autocomplete="current-password">
+          <input class="form-control mb-2" type="password" name="np" placeholder="New password (min 6)" minlength="6" required autocomplete="new-password">
+          <button class="btn btn-primary w-100" type="submit">Change password</button>
         </form>
       </div></div>
     </div>`;
@@ -1132,6 +1232,6 @@ function renderProfile(c) {
       const user = auth.currentUser;
       await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, f.cur));
       await updatePassword(user, f.np);
-    }, '✔ Badal gaya').then(() => e.target.reset()).catch(() => {});
+    }, '✔ Changed').then(() => e.target.reset()).catch(() => {});
   };
 }
