@@ -2,9 +2,9 @@
 // Dates are handled as local "YYYY-MM-DD" strings.
 
 export const ROLES = {
-  superadmin: { label: 'Super Admin', perms: { assign: true, reports: true, viewAll: true, backup: true } },
-  admin: { label: 'Admin (Assigner)', perms: { assign: true, reports: true, viewAll: false, backup: false } },
-  user: { label: 'Assignee', perms: { assign: false, reports: false, viewAll: false, backup: false } },
+  superadmin: { label: 'Super Admin', perms: { assign: true, reports: true, viewAll: true, backup: true, dossier: true } },
+  admin: { label: 'Admin (Assigner)', perms: { assign: true, reports: true, viewAll: false, backup: false, dossier: false } },
+  user: { label: 'Assignee', perms: { assign: false, reports: false, viewAll: false, backup: false, dossier: false } },
 };
 
 export const PERM_LABELS = {
@@ -12,6 +12,7 @@ export const PERM_LABELS = {
   reports: 'Can view reports',
   viewAll: 'Can view all users\' tasks',
   backup: 'Can backup & archive data (Excel export, remove old completed tasks)',
+  dossier: 'Can set up dossier work and see dossier reports',
 };
 
 export function pad(n) { return String(n).padStart(2, '0'); }
@@ -65,7 +66,7 @@ export function slug(name) {
 }
 
 export function effectivePerms(user) {
-  if (!user) return { assign: false, reports: false, viewAll: false, backup: false };
+  if (!user) return { assign: false, reports: false, viewAll: false, backup: false, dossier: false };
   const base = (ROLES[user.role] || ROLES.user).perms;
   if (user.role === 'superadmin') return { ...base };
   return { ...base, ...(user.perms || {}) };
@@ -223,4 +224,60 @@ export function searchMatch(t, q) {
   q = q.toLowerCase();
   return [t.title, t.description, t.assignerName, t.assigneeName, t.lastRemarks, t.taskNo]
     .some(v => String(v || '').toLowerCase().includes(q));
+}
+
+// ---------------------------------------------------------------- dossier (recurring daily / weekly / monthly work)
+export const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const RECURRENCES = ['Daily', 'Weekly', 'Fortnightly', 'Monthly', 'Quarterly', 'Half-yearly', 'Yearly'];
+export function weekday(s) { return DAYS[new Date(toUTC(dateStr(s))).getUTCDay()]; }
+// the date a "day N" task falls on in a month: clamped to month end, moved one day earlier if it is the weekly off day
+export function targetInMonth(y, m, day, offDay = '') {
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  let s = `${y}-${pad(m)}-${pad(Math.min(Math.max(1, Number(day) || 1), last))}`;
+  if (offDay && weekday(s) === offDay) s = addDays(s, -1);
+  return s;
+}
+function monthAllowed(item, m) {
+  const start = Number(item.month) || 1;
+  const gap = { Quarterly: 3, 'Half-yearly': 6, Yearly: 12 }[item.recurrence];
+  return !gap || ((m - start) % gap + gap) % gap === 0;
+}
+// Is this dossier item due on this date?
+export function dossierDue(item, date, offDay = '') {
+  if (!item || item.active === false) return false;
+  const d = dateStr(date);
+  const wd = weekday(d);
+  const r = item.recurrence;
+  if (r === 'Daily') return wd !== offDay;
+  if (r === 'Weekly') return wd === item.day;
+  const days = r === 'Fortnightly' ? [item.date || 1, item.date2 || Math.min(28, (Number(item.date) || 1) + 15)] : [item.date || 1];
+  const [y, m] = d.split('-').map(Number);
+  // the target can move back into the previous month (e.g. the 1st is an off day), so check this month and the next
+  for (const [yy, mm] of [[y, m], m === 12 ? [y + 1, 1] : [y, m + 1]]) {
+    if (!monthAllowed(item, mm)) continue;
+    if (days.some(day => targetInMonth(yy, mm, day, offDay) === d)) return true;
+  }
+  return false;
+}
+export function dossierWhen(item) {
+  const r = item.recurrence;
+  if (r === 'Daily') return 'Every day';
+  if (r === 'Weekly') return `Every ${item.day || '-'}`;
+  if (r === 'Fortnightly') return `Dates ${item.date || 1} & ${item.date2 || Math.min(28, (Number(item.date) || 1) + 15)}`;
+  if (r === 'Monthly') return `Date ${item.date || 1} every month`;
+  const start = Number(item.month) || 1;
+  const gap = { Quarterly: 3, 'Half-yearly': 6, Yearly: 12 }[r] || 12;
+  const ms = []; for (let k = 0; k < 12 / gap; k++) ms.push(MONTHS[(start - 1 + k * gap) % 12]);
+  return `Date ${item.date || 1} of ${ms.join(', ')}`;
+}
+// Missed (not done) weekly / monthly / … occurrences before today: they stay pending until done.
+// item.done = { 'YYYY-MM-DD' (due date): {...} }; item.startDate = first date the work counts from.
+export function dossierPending(item, today, offDay = '', lookbackDays = 400) {
+  if (!item || item.active === false || item.recurrence === 'Daily') return [];
+  const done = item.done || {};
+  let d = item.startDate && item.startDate > addDays(today, -lookbackDays) ? item.startDate : addDays(today, -lookbackDays);
+  const out = [];
+  for (; d < today; d = addDays(d, 1)) if (!done[d] && dossierDue(item, d, offDay)) out.push({ due: d, late: daysBetween(d, today) });
+  return out;
 }
