@@ -7,12 +7,23 @@
   <title>Task Management System</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Tasks">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+  <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin>
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-  <link href="css/style.css?v=4" rel="stylesheet">
+  <link href="css/style.css?v=5" rel="stylesheet">
 </head>
 <body>
   <!-- Loading -->
@@ -36,6 +47,7 @@
         <img src="icon.svg" alt="" width="56" height="56">
         <h4 class="mt-2 mb-0 app-title">Task Management System</h4>
         <div class="text-muted small">Sign in with your username and password</div>
+        <button type="button" class="btn btn-sm btn-outline-primary mt-2 install-btn d-none no-busy"><i class="bi bi-download"></i> Install app</button>
       </div>
       <form id="loginForm" autocomplete="on">
         <div class="mb-2">
@@ -69,6 +81,7 @@
         <span class="fw-semibold app-title d-none d-sm-inline">Task Management</span>
       </div>
       <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-outline-primary install-btn d-none no-busy" title="Install app on this phone / computer"><i class="bi bi-download"></i><span class="d-none d-md-inline"> Install app</span></button>
         <button class="btn btn-light position-relative no-busy" id="bellBtn" title="Notifications">
           <i class="bi bi-bell"></i>
           <span id="bellCount" class="badge rounded-pill bg-danger d-none">0</span>
@@ -135,7 +148,17 @@
 
   <div class="toast-container position-fixed top-0 end-0 p-3" id="toasts"></div>
 
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-  <script type="module" src="js/app.js?v=5"></script>
+  <div id="installHelp" class="install-help d-none">
+    <div class="ih-card">
+      <h6 class="mb-2"><i class="bi bi-download"></i> Install the app</h6>
+      <div class="small mb-1"><b>iPhone / iPad (Safari):</b> tap <i class="bi bi-box-arrow-up"></i> Share, then <b>Add to Home Screen</b>.</div>
+      <div class="small mb-1"><b>Android (Chrome):</b> tap the <b>⋮</b> menu, then <b>Install app</b> or <b>Add to Home screen</b>.</div>
+      <div class="small mb-2"><b>Computer (Chrome / Edge):</b> click the install icon at the right end of the address bar.</div>
+      <button class="btn btn-sm btn-primary no-busy" id="installHelpClose">OK</button>
+    </div>
+  </div>
+  <script src="js/install.js?v=1"></script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" defer></script>
+  <script type="module" src="js/app.js?v=6"></script>
 </body>
 </html>
