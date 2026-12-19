@@ -318,13 +318,13 @@ async function notify(toUid, t, type, text) {
 
 // ---------------------------------------------------------------- navigation
 const PAGES = {
-  inbox: { label: 'My Tasks', short: 'My Tasks', icon: 'inbox', ok: () => true, count: () => S.inbox.size, src: () => S.inbox,
+  inbox: { label: 'My Tasks', short: 'My Tasks', icon: 'inbox', ok: () => taskUser(), count: () => S.inbox.size, src: () => S.inbox,
     help: 'Tasks assigned TO you by others. Open a task to set your target date, give updates or mark it Done.' },
   assigned: { label: 'Assigned by Me', short: 'Assigned', icon: 'send', ok: () => S.perms.assign || S.assigned.size > 0, count: () => S.assigned.size, src: () => S.assigned,
     help: 'Tasks YOU gave to others. Blue rows have a new response (date, remarks or Done) — open them to read.' },
   all: { label: 'All Pending', short: 'All', icon: 'list-task', ok: () => S.perms.viewAll, count: () => S.allPending.size, src: () => S.allPending,
     help: 'Every pending task in the system, from all assigners.' },
-  completed: { label: 'Completed', short: 'Done', icon: 'check2-circle', ok: () => true, newOnly: true },
+  completed: { label: 'Completed', short: 'Done', icon: 'check2-circle', ok: () => taskUser(), newOnly: true },
   reports: { label: 'Reports', short: 'Reports', icon: 'bar-chart-line', ok: () => S.perms.reports },
   dossier: { label: 'My Dossier', short: 'Dossier', icon: 'journal-check', ok: () => S.dos.items.size > 0, count: () => dossierLeft(),
     help: 'Your fixed work for TODAY, and weekly / monthly work that is still not done (Delayed). Tick each one when done.' },
@@ -334,7 +334,12 @@ const PAGES = {
   backup: { label: 'Backup & Archive', short: 'Backup', icon: 'archive', ok: () => !!S.perms.backup },
   profile: { label: 'Profile', short: 'Profile', icon: 'person', ok: () => true, hidden: true },
 };
-const currentPage = () => { const p = location.hash.replace('#', '').split('/')[0]; return PAGES[p]?.ok() ? p : 'inbox'; };
+// cashier / accounts-only users don't use tasks, unless someone has given them a task
+const taskUser = () => !['cashier', 'accounts'].includes(S.me?.role) || S.inbox.size > 0 || !!S.perms.assign;
+const currentPage = () => {
+  const p = location.hash.replace('#', '').split('/')[0];
+  return PAGES[p]?.ok() ? p : Object.keys(PAGES).find(k => PAGES[k].ok() && !PAGES[k].hidden) || 'profile';
+};
 
 function renderNav() {
   if (!S.me) return;
