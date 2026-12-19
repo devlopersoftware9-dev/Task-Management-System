@@ -8,7 +8,7 @@ import {
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, onSnapshot,
   serverTimestamp, writeBatch, runTransaction, arrayUnion, increment, deleteField,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { firebaseConfig, EMAIL_DOMAIN, APP_TITLE } from './firebase-config.js?v=3';
+import { firebaseConfig, EMAIL_DOMAIN, APP_TITLE } from './firebase-config.js?v=4';
 import {
   ROLES, PERM_LABELS, effectivePerms, todayStr, dateStr, fmtDate, addDays, daysBetween, slug,
   taskMetrics, groupReport, trend, lastWeeks, lastMonths, pendingAgeing, AGE_BUCKETS, toCSV, searchMatch,

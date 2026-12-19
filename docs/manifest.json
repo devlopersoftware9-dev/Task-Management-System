@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Task Management System",
-  "short_name": "Tasks",
+  "name": "OPEA Management",
+  "short_name": "OPEA",
   "description": "Assign tasks, track target dates, updates and reports.",
   "start_url": "./",
   "scope": "./",
