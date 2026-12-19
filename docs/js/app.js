@@ -320,7 +320,7 @@ const PAGES = {
   inbox: { label: 'My Tasks', short: 'My Tasks', icon: 'inbox', ok: () => true, count: () => S.inbox.size, src: () => S.inbox,
     help: 'Tasks assigned TO you by others. Open a task to set your target date, give updates or mark it Done.' },
   assigned: { label: 'Assigned by Me', short: 'Assigned', icon: 'send', ok: () => S.perms.assign || S.assigned.size > 0, count: () => S.assigned.size, src: () => S.assigned,
-    help: 'Tasks YOU gave to others. Blue cards have a new response (date, remarks or Done) — open them to read.' },
+    help: 'Tasks YOU gave to others. Blue rows have a new response (date, remarks or Done) — open them to read.' },
   all: { label: 'All Pending', short: 'All', icon: 'list-task', ok: () => S.perms.viewAll, count: () => S.allPending.size, src: () => S.allPending,
     help: 'Every pending task in the system, from all assigners.' },
   completed: { label: 'Completed', short: 'Done', icon: 'check2-circle', ok: () => true, newOnly: true },
@@ -394,50 +394,81 @@ function clearNew(taskId) {
 }
 
 // ---------------------------------------------------------------- task lists
-function taskCard(t) {
-  const fresh = newFor(t.id);
-  const m = taskMetrics(t);
-  const done = t.status === 'done';
-  const [pl, pc] = PRIORITY[t.priority] || PRIORITY.normal;
-  const chips = [];
-  if (done) {
-    chips.push(`<span class="chip ok">done in ${m.daysTaken} days</span>`);
-    chips.push(m.onTimeFirst ? '<span class="chip ok">On time</span>' : `<span class="chip bad">${m.lateDays} days late</span>`);
-  } else {
-    chips.push(`<span class="chip">pending ${m.pendingDays} days</span>`);
-    if (m.isOverdue) chips.push(`<span class="chip bad">${m.overdueDays} days overdue</span>`);
-    else if ((t.currentDue || t.initialDue) === todayStr()) chips.push('<span class="chip warn">Due today</span>');
-    if (!(t.currentDue || t.initialDue)) chips.push('<span class="chip warn">Waiting for target date</span>');
-    else if (!m.updates) chips.push('<span class="chip warn">No update yet</span>');
-  }
-  if (m.updates) chips.push(`<span class="chip grey">${m.updates} updates</span>`);
-  if (m.dueChanges) chips.push(`<span class="chip grey">Date changed ${m.dueChanges}x</span>`);
-  const n0 = fresh[0];
-  return `<div class="task-card ${done ? 'done' : m.isOverdue ? 'overdue' : ''} ${fresh.length ? 'has-new' : ''}" data-id="${t.id}">
-    ${n0 ? `<div class="new-banner"><span class="dot"></span><b>NEW</b> · ${esc(n0.fromName)} ${newAction(n0)}${fresh.length > 1 ? ` <span class="badge bg-light text-primary ms-1">+${fresh.length - 1} more</span>` : ''}
-      <div class="nb-text">${esc(n0.text)}</div></div>` : ''}
-    <div class="d-flex justify-content-between align-items-center"><span class="no">${esc(t.taskNo || '')}</span>${t.priority && t.priority !== 'normal' ? `<span class="chip ${pc}">${pl}</span>` : ''}</div>
-    <div class="t">${esc(t.title)}</div>
-    <div class="meta">
-      <span>Assigner: <b>${esc(t.assignerName)}</b></span><span>Assignee: <b>${esc(t.assigneeName)}</b></span>
-      <span>Assigned: <b>${fmtDate(t.createdDate)}</b></span>
-      ${done ? `<span>Done: <b>${fmtDate(t.completedDate)}</b></span>` : `<span>Target: <b>${(t.currentDue || t.initialDue) ? fmtDate(t.currentDue || t.initialDue) : 'not set'}</b></span>`}
-    </div>
-    <div class="chips">${chips.join('')}</div>
-    ${t.lastRemarks ? `<div class="remark"><i class="bi bi-chat-left-text"></i> ${esc(t.lastRemarks)}</div>` : ''}
-  </div>`;
-}
-
-function bindCards(root) { $$('.task-card', root).forEach(el => el.onclick = () => openTask(el.dataset.id)); }
 
 function personOptions(selected = '', { onlyActive = false } = {}) {
   return [...S.users.values()].filter(u => !onlyActive || u.active !== false).sort((a, b) => a.name.localeCompare(b.name))
     .map(u => `<option value="${u.id}" ${u.id === selected ? 'selected' : ''}>${esc(u.name)}${u.department ? ' · ' + esc(u.department) : ''}${u.active === false ? ' (disabled)' : ''}</option>`).join('');
 }
 
+// Report-style task list: grouped by person (collapsible), one compact row per task.
+S.collapsed ||= new Set();
+function taskRow(t) {
+  const fresh = newFor(t.id);
+  const m = taskMetrics(t);
+  const done = t.status === 'done';
+  const due = t.currentDue || t.initialDue;
+  const [pl, pc] = PRIORITY[t.priority] || PRIORITY.normal;
+  const age = done ? m.daysTaken : m.pendingDays;
+  const ageCls = done ? 'ok' : age > 14 ? 'bad' : age > 7 ? 'warn' : 'grey';
+  let status;
+  if (done) status = m.onTimeFirst ? '<span class="chip ok">Done · on time</span>' : `<span class="chip bad">Done · ${m.lateDays}d late</span>`;
+  else if (!due) status = '<span class="chip warn">Waiting for date</span>';
+  else if (m.isOverdue) status = `<span class="chip bad">Overdue ${m.overdueDays}d</span>`;
+  else if (due === todayStr()) status = '<span class="chip warn">Due today</span>';
+  else status = '<span class="chip">Pending</span>';
+  const n0 = fresh[0];
+  return `<tr class="trow ${fresh.length ? 'has-new' : ''} ${!done && m.isOverdue ? 'overdue' : ''}" data-id="${t.id}">
+    <td data-label="Task ID" class="nowrap"><b>${esc(t.taskNo || '')}</b>${t.priority && t.priority !== 'normal' ? `<div><span class="chip ${pc}">${pl}</span></div>` : ''}</td>
+    <td data-label="Title & instructions" class="tt-title">
+      ${n0 ? `<div class="new-pill"><span class="dot"></span>NEW · ${esc(n0.fromName)} ${newAction(n0)}${fresh.length > 1 ? ` (+${fresh.length - 1})` : ''}</div>` : ''}
+      <b>${esc(t.title)}</b>${t.description ? `<div class="tt-desc">${esc(t.description)}</div>` : ''}</td>
+    <td data-label="Assigner">${esc(t.assignerName)}</td>
+    <td data-label="Assignee">${esc(t.assigneeName)}</td>
+    <td data-label="Assigned" class="nowrap">${fmtDate(t.createdDate)}</td>
+    ${done ? `<td data-label="Completed" class="nowrap">${fmtDate(t.completedDate)}</td>`
+      : `<td data-label="Target date" class="nowrap">${due ? fmtDate(due) : '<span class="text-muted">not set</span>'}${m.dueChanges ? `<div class="small text-muted">changed ${m.dueChanges}x</div>` : ''}</td>`}
+    <td data-label="${done ? 'Days taken' : 'Aging'}"><span class="chip ${ageCls}">${age} day${age === 1 ? '' : 's'}</span></td>
+    <td data-label="Remarks" class="tt-rem">${t.lastRemarks ? esc(t.lastRemarks) : '<span class="text-muted">-</span>'}</td>
+    <td data-label="Status">${status}</td>
+    <td data-label="Log"><button class="btn btn-sm btn-outline-primary no-busy nowrap" title="Open task & full log"><i class="bi bi-clock-history"></i> ${(t.history || []).length}</button></td>
+  </tr>`;
+}
+function taskTable(list, groupBy, done = false) {
+  const head = ['Task ID', 'Title & instructions', 'Assigner', 'Assignee', 'Assigned', done ? 'Completed' : 'Target date', done ? 'Days taken' : 'Aging', 'Remarks', 'Status', 'Log'];
+  const W = [6, 24, 8, 8, 9, 9, 7, 12, 10, 7];
+  const thead = `<colgroup>${W.map(w => `<col style="width:${w}%">`).join('')}</colgroup><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead>`;
+  if (groupBy === 'none') return `<div class="tgroup"><div class="table-wrap"><table class="table tbl-cards ttable">${thead}<tbody>${list.map(taskRow).join('')}</tbody></table></div></div>`;
+  const key = groupBy === 'assigner' ? ['assignerUid', 'assignerName', 'Assigner'] : ['assigneeUid', 'assigneeName', 'Assignee'];
+  const groups = new Map();
+  list.forEach(t => { const g = groups.get(t[key[0]]) || { name: t[key[1]] || '?', list: [] }; g.list.push(t); groups.set(t[key[0]], g); });
+  return [...groups.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, g]) => {
+    const ck = groupBy + ':' + id + (done ? ':d' : '');
+    const closed = S.collapsed.has(ck);
+    const nNew = g.list.filter(t => newFor(t.id).length).length;
+    const nOver = done ? 0 : g.list.filter(t => taskMetrics(t).isOverdue).length;
+    return `<div class="tgroup ${closed ? 'closed' : ''}">
+      <div class="tgroup-h" data-ck="${esc(ck)}" role="button">
+        <span><i class="bi bi-person"></i> ${key[2]}: <b>${esc(g.name)}</b> <span class="badge bg-primary">${g.list.length} task${g.list.length > 1 ? 's' : ''}</span>
+          ${nNew ? `<span class="badge bg-info text-dark">${nNew} new</span>` : ''}${nOver ? ` <span class="badge bg-danger">${nOver} overdue</span>` : ''}</span>
+        <span class="small text-primary">${closed ? 'Expand' : 'Collapse'} <i class="bi bi-chevron-${closed ? 'down' : 'up'}"></i></span>
+      </div>
+      <div class="table-wrap"><table class="table tbl-cards ttable">${thead}<tbody>${g.list.map(taskRow).join('')}</tbody></table></div>
+    </div>`;
+  }).join('');
+}
+function bindTaskTable(root, redraw) {
+  $$('tr.trow', root).forEach(el => el.onclick = e => { if (!e.target.closest('a')) openTask(el.dataset.id); });
+  $$('.tgroup-h', root).forEach(h => h.onclick = () => { const k = h.dataset.ck; S.collapsed.has(k) ? S.collapsed.delete(k) : S.collapsed.add(k); redraw(); });
+}
+function groupSelect(id, val) {
+  return `<select class="form-select" id="${id}" title="Group by">${[['assignee', 'Group by assignee'], ['assigner', 'Group by assigner'], ['none', 'No grouping']]
+    .map(([v, l]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+}
+
 function renderTaskPage(c, kind) {
   const src = { inbox: S.inbox, assigned: S.assigned, all: S.allPending }[kind];
   const f = S.filters[kind] ||= { q: '', person: '', show: '', sort: 'pending' };
+  f.group ||= kind === 'inbox' ? 'assigner' : 'assignee';
   const title = PAGES[kind].label;
   const personField = kind === 'inbox' ? 'assignerUid' : kind === 'assigned' ? 'assigneeUid' : 'assigneeUid';
   const personLabel = kind === 'inbox' ? 'All assigners' : 'All assignees';
@@ -488,8 +519,9 @@ function renderTaskPage(c, kind) {
       <select class="form-select" id="fsort">
         <option value="pending">Oldest first</option><option value="due">By due date</option>
         <option value="new">Newest first</option><option value="updated">Latest update first</option></select>
+      ${groupSelect('fgroup', f.group)}
     </div>
-    ${list.length ? `<div class="task-list">${list.map(taskCard).join('')}</div>`
+    ${list.length ? taskTable(list, f.group)
       : `<div class="empty"><i class="bi bi-emoji-smile"></i>${all.length ? 'No tasks match this filter' : 'No pending tasks'}</div>`}`;
   $('#fshow').value = f.show; $('#fsort').value = f.sort;
   $('#newTile').onclick = () => { f.show = f.show === 'new' ? '' : 'new'; renderTaskPage(c, kind); };
@@ -499,8 +531,9 @@ function renderTaskPage(c, kind) {
   $('#fperson').onchange = e => { f.person = e.target.value; renderTaskPage(c, kind); };
   $('#fshow').onchange = e => { f.show = e.target.value; renderTaskPage(c, kind); };
   $('#fsort').onchange = e => { f.sort = e.target.value; renderTaskPage(c, kind); };
+  $('#fgroup').onchange = e => { f.group = e.target.value; renderTaskPage(c, kind); };
   $('#newTaskBtn')?.addEventListener('click', () => openTaskForm());
-  bindCards(c);
+  bindTaskTable(c, () => renderTaskPage(c, kind));
 }
 
 // ---------------------------------------------------------------- completed
@@ -520,6 +553,7 @@ async function renderCompleted(c, force = false) {
   c.innerHTML = '<div class="text-center p-4"><div class="spinner-border text-primary"></div></div>';
   try { await loadCompleted(force); } catch (e) { c.innerHTML = `<div class="alert alert-danger">${esc(friendlyError(e))}</div>`; return; }
   const f = S.filters.completed ||= { q: '', person: '', from: monthStart(todayStr()), to: '' };
+  f.group ||= 'assignee';
   const draw = () => {
     const all = [...S.completed.values()];
     const list = all.filter(t => searchMatch(t, f.q) && (!f.person || t.assigneeUid === f.person || t.assignerUid === f.person)
@@ -536,8 +570,8 @@ async function renderCompleted(c, force = false) {
         <div class="stat"><div class="v">${ms.length ? avg : '-'}</div><div class="l">Average days</div></div>
         <div class="stat ok"><div class="v">${list.length ? Math.round(onTime / list.length * 100) : 0}%</div><div class="l">On time (first committed date)</div></div>
       </div>
-      ${list.length ? `<div class="task-list">${list.map(taskCard).join('')}</div>` : '<div class="empty"><i class="bi bi-inbox"></i>No completed tasks in this period</div>'}`;
-    bindCards($('#cList'));
+      ${list.length ? taskTable(list, f.group, true) : '<div class="empty"><i class="bi bi-inbox"></i>No completed tasks in this period</div>'}`;
+    bindTaskTable($('#cList'), draw);
     if (!$('#cperson').dataset.filled) {
       $('#cperson').innerHTML = '<option value="">Everyone</option>' + [...people].sort((a, b) => String(a[1]).localeCompare(String(b[1])))
         .map(([id, n]) => `<option value="${id}" ${id === f.person ? 'selected' : ''}>${esc(n)}</option>`).join('');
@@ -549,13 +583,15 @@ async function renderCompleted(c, force = false) {
     <div class="filters">
       <input class="form-control" id="cq" placeholder="Search…" value="${esc(f.q)}">
       <select class="form-select" id="cperson"></select>
-      <input type="date" class="form-control" id="cfrom" value="${f.from}" title="Se">
-      <input type="date" class="form-control" id="cto" value="${f.to}" title="Tak">
+      <input type="date" class="form-control" id="cfrom" value="${f.from}" title="From">
+      <input type="date" class="form-control" id="cto" value="${f.to}" title="To">
+      ${groupSelect('cgroup', f.group)}
     </div><div id="cList"></div>`;
   $('#cq').oninput = e => { f.q = e.target.value; draw(); };
   $('#cperson').onchange = e => { f.person = e.target.value; draw(); };
   $('#cfrom').onchange = e => { f.from = e.target.value; draw(); };
   $('#cto').onchange = e => { f.to = e.target.value; draw(); };
+  $('#cgroup').onchange = e => { f.group = e.target.value; draw(); };
   $('#cRefresh').onclick = () => renderCompleted(c, true);
   draw();
 }
