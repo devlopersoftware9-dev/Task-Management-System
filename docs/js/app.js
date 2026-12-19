@@ -14,7 +14,7 @@ import {
   taskMetrics, groupReport, trend, lastWeeks, lastMonths, pendingAgeing, AGE_BUCKETS, toCSV, searchMatch,
   weekStart, weekEnd, monthStart, monthEnd, addMonths,
   DAYS, MONTHS, RECURRENCES, weekday, dossierDue, dossierWhen, dossierPending,
-} from './logic.js?v=5';
+} from './logic.js?v=6';
 
 // ---------------------------------------------------------------- helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -234,6 +234,7 @@ function startApp() {
   }, e => console.warn('dossier', e.code)));
   S.unsubs.push(onSnapshot(doc(db, 'settings', 'dossier'), d => { S.dos.settings = d.exists() ? d.data() : {}; rerender(); }, () => {}));
   watchDossierDay();
+  startCash();
 
   S.unsubs.push(onSnapshot(query(collection(db, 'notifications'), where('toUid', '==', S.uid)), snap => {
     S.notifs = snap.docs.map(d => ({ id: d.id, ...d.data() }))
@@ -286,7 +287,7 @@ function renderNotifs() {
   show('#bellCount', c > 0);
   document.title = (c ? `(${c}) ` : '') + APP_TITLE;
   $('#notifList').innerHTML = c ? S.notifs.map(n => `
-    <div class="notif unread" data-id="${n.id}" data-task="${esc(n.taskId)}">
+    <div class="notif unread" data-id="${n.id}" data-task="${esc(n.taskId)}" data-link="${esc(n.link || '')}">
       <div><b>${esc(n.fromName)}</b> · <span class="text-muted small">${esc(n.taskNo || '')}</span></div>
       <div>${esc(n.text)}</div>
       <div class="w">${esc(n.taskTitle)} · ${n.at?.toDate ? n.at.toDate().toLocaleString() : ''}</div>
@@ -294,7 +295,7 @@ function renderNotifs() {
   $$('#notifList .notif').forEach(el => el.onclick = () => {
     bootstrap.Offcanvas.getOrCreateInstance('#notifPanel').hide();
     if (el.dataset.task) openTask(el.dataset.task); // openTask clears this task's notifications
-    else dropNotif(el.dataset.id);
+    else { dropNotif(el.dataset.id); if (el.dataset.link) location.hash = el.dataset.link; }
   });
 }
 $('#bellBtn').onclick = () => bootstrap.Offcanvas.getOrCreateInstance('#notifPanel').show();
@@ -328,6 +329,7 @@ const PAGES = {
   dossier: { label: 'My Dossier', short: 'Dossier', icon: 'journal-check', ok: () => S.dos.items.size > 0, count: () => dossierLeft(),
     help: 'Your fixed work for TODAY, and weekly / monthly work that is still not done (Delayed). Tick each one when done.' },
   dossierAdmin: { label: 'Dossier Setup', short: 'Setup', icon: 'journal-text', ok: () => !!S.perms.dossier },
+  cash: { label: 'Cash Book', short: 'Cash', icon: 'cash-coin', ok: () => hasCash(), count: () => cashCount() },
   users: { label: 'Users & Access', short: 'Users', icon: 'people', ok: () => S.me?.role === 'superadmin' },
   backup: { label: 'Backup & Archive', short: 'Backup', icon: 'archive', ok: () => !!S.perms.backup },
   profile: { label: 'Profile', short: 'Profile', icon: 'person', ok: () => true, hidden: true },
@@ -353,7 +355,7 @@ function renderNav() {
   const badgeShort = p => { const b = badge(p); const m = b.match(/<span[^>]*bg-primary[^>]*>(\d+) new<\/span>/);
     return m ? `<span class="badge rounded-pill bg-primary">${m[1]}</span>` : b; };
   const extra = $('#menuExtra');
-  if (extra) extra.innerHTML = items.filter(([k]) => ['users', 'backup', 'reports', 'dossier', 'dossierAdmin'].includes(k))
+  if (extra) extra.innerHTML = items.filter(([k]) => ['users', 'backup', 'reports', 'dossier', 'dossierAdmin', 'cash'].includes(k))
     .map(([k, p]) => `<li><a class="dropdown-item" href="#${k}"><i class="bi bi-${p.icon}"></i> ${p.label}</a></li>`).join('');
   $('#bottomnav').innerHTML = bItems.map(([k, p]) => `<a href="#${k}" class="${k === cur ? 'active' : ''}"><i class="bi bi-${p.icon}"></i>${p.short}${badgeShort(p)}</a>`).join('');
 }
@@ -371,9 +373,11 @@ function renderPage(fresh) {
   // while typing a remark, only refresh the counters (keeps the cursor in place)
   if (!fresh && p === 'dossier' && document.activeElement?.classList?.contains('dos-rem')) { dosStats(); return; }
   if (!fresh && p === 'users' && $('#modal').classList.contains('show')) return;
+  // cash page: don't redraw while typing, or on the report / settings tabs (loaded on demand)
+  if (!fresh && p === 'cash' && (['report', 'settings'].includes(S.cash.tab) || document.activeElement?.closest?.('#cashBody form') || $('#modal').classList.contains('show'))) return;
   const y = window.scrollY;
   ({ inbox: () => renderTaskPage(c, 'inbox'), assigned: () => renderTaskPage(c, 'assigned'), all: () => renderTaskPage(c, 'all'),
-    completed: () => renderCompleted(c), reports: () => renderReports(c), users: () => renderUsers(c), backup: () => renderBackup(c), dossier: () => renderDossier(c), dossierAdmin: () => renderDossierAdmin(c), profile: () => renderProfile(c) })[p]();
+    completed: () => renderCompleted(c), reports: () => renderReports(c), users: () => renderUsers(c), backup: () => renderBackup(c), dossier: () => renderDossier(c), dossierAdmin: () => renderDossierAdmin(c), cash: () => renderCash(c), profile: () => renderProfile(c) })[p]();
   if (!fresh) window.scrollTo(0, y);
 }
 
@@ -1182,7 +1186,7 @@ function renderUsers(c) {
       <td data-label="Username">${esc(u.username)}</td>
       <td data-label="Role">${esc(ROLES[u.role]?.label || u.role)}</td>
       <td data-label="Department">${esc(u.department || '-')}</td>
-      <td data-label="Access">${Object.keys(PERM_LABELS).filter(k => p[k]).map(k => `<span class="chip">${{ assign: 'Assign', reports: 'Reports', viewAll: 'View all', backup: 'Backup', dossier: 'Dossier' }[k]}</span>`).join(' ') || '<span class="chip grey">Own tasks only</span>'}</td>
+      <td data-label="Access">${Object.keys(PERM_LABELS).filter(k => p[k]).map(k => `<span class="chip">${{ assign: 'Assign', reports: 'Reports', viewAll: 'View all', backup: 'Backup', dossier: 'Dossier', cashier: 'Cashier', cashOfficer: 'Cash payments', cashReports: 'Cash reports' }[k]}</span>`).join(' ') || '<span class="chip grey">Own tasks only</span>'}</td>
       <td data-label="Pending" class="num">${pendingOf(u.id)}</td>
       <td data-label="Status">${u.active === false ? '<span class="chip bad">Disabled</span>' : '<span class="chip ok">Active</span>'}</td>
       <td data-label=""><div class="btn-group btn-group-sm">
@@ -2029,4 +2033,383 @@ async function dosSettings(box) {
     const f = readForm(e.target);
     await busy(e.target.querySelector('[type=submit]'), () => setDoc(doc(db, 'settings', 'dossier'), { offDay: f.offDay, updatedAt: serverTimestamp(), updatedBy: S.me.name }, { merge: true })).catch(() => {});
   };
+}
+
+
+// ---------------------------------------------------------------- cash book (cashier + accounts officer)
+// cash_state/main = { opening, openingDate, balance }   (running cash balance)
+// cash_entries: type 'opening' | 'in' | 'adjust' (cashier / super admin)  and  type 'out' (payment):
+//   requested (officer) -> paid (cashier confirms, balance goes down) -> completed (officer adds ERP JV no.)
+//   requested -> cancelled (officer) / rejected (cashier)
+const hasCash = () => !!(S.perms.cashier || S.perms.cashOfficer || S.perms.cashReports);
+const money = n => 'Rs ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
+const CASH_TYPE = { opening: 'Opening balance', in: 'Cash in', out: 'Payment', adjust: 'Adjustment' };
+const signed = e => (e.type === 'out' ? -1 : 1) * (Number(e.amount) || 0);
+function startCash() {
+  S.cash = { state: undefined, open: new Map(), today: [], todayDate: '', unsubToday: null, tab: S.cash?.tab || '', sub: S.cash?.sub || 'pending', mine: S.cash?.mine ?? true, r: S.cash?.r };
+  if (!hasCash()) return;
+  const redraw = () => { renderNav(); if (currentPage() === 'cash') refreshPage(); };
+  S.unsubs.push(onSnapshot(doc(db, 'cash_state', 'main'), d => { S.cash.state = d.exists() ? d.data() : null; redraw(); }, e => console.warn('cash state', e.code)));
+  S.unsubs.push(onSnapshot(query(collection(db, 'cash_entries'), where('status', 'in', ['requested', 'paid'])), snap => {
+    S.cash.open.clear(); snap.forEach(d => S.cash.open.set(d.id, { id: d.id, ...d.data() })); redraw();
+  }, e => console.warn('cash open', e.code)));
+  watchCashToday();
+  S.unsubs.push(() => S.cash.unsubToday?.());
+}
+function watchCashToday() {
+  const t = todayStr();
+  if (S.cash.todayDate === t) return;
+  S.cash.unsubToday?.();
+  S.cash.todayDate = t; S.cash.today = [];
+  S.cash.unsubToday = onSnapshot(query(collection(db, 'cash_entries'), where('cashDate', '==', t)), snap => {
+    S.cash.today = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.cashAt || 0) - (b.cashAt || 0));
+    if (currentPage() === 'cash') refreshPage();
+  }, e => console.warn('cash today', e.code));
+}
+function cashCount() {
+  let n = 0;
+  for (const e of S.cash?.open?.values() || []) {
+    if (S.perms.cashier && e.status === 'requested') n++;
+    else if (S.perms.cashOfficer && e.status === 'paid' && (e.requestedBy === S.uid || S.me.role === 'superadmin')) n++;
+  }
+  return n;
+}
+async function cashNotify(toUids, text) {
+  await Promise.all([...new Set(toUids)].filter(u => u && u !== S.uid).map(toUid => addDoc(collection(db, 'notifications'), {
+    toUid, fromUid: S.uid, fromName: S.me.name, taskId: '', taskNo: 'Cash', taskTitle: 'Cash Book', link: '#cash', type: 'cash', text: String(text).slice(0, 300), at: serverTimestamp(),
+  }).catch(e => console.warn('notify', e))));
+}
+const cashierUids = () => [...S.users.values()].filter(u => u.active !== false && effectivePerms(u).cashier).map(u => u.id);
+const timeOf = ms => (ms ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+function amountInput(name = 'amount') { return `<input class="form-control" type="number" name="${name}" min="1" step="1" required inputmode="numeric" placeholder="Amount (Rs)">`; }
+
+function renderCash(c) {
+  watchCashToday();
+  const keep = {};
+  $$('#cashBody form').forEach(f => [...f.elements].forEach(el => { if (el.name && el.value) keep[`${f.id}|${f.dataset.id || ''}|${el.name}`] = el.value; }));
+  const st = S.cash.state;
+  const tabs = [['cashier', 'Cashier', S.perms.cashier], ['officer', 'Payments (Accounts)', S.perms.cashOfficer],
+    ['report', 'Reports', S.perms.cashReports], ['settings', 'Settings', S.me.role === 'superadmin']].filter(x => x[2]);
+  if (!tabs.some(x => x[0] === S.cash.tab)) S.cash.tab = tabs[0]?.[0];
+  const open = [...S.cash.open.values()];
+  const reqTotal = open.filter(e => e.status === 'requested').reduce((a, e) => a + e.amount, 0);
+  const jvTotal = open.filter(e => e.status === 'paid').reduce((a, e) => a + e.amount, 0);
+  const tIn = S.cash.today.filter(e => e.type !== 'out' && e.type !== 'opening').reduce((a, e) => a + signed(e), 0);
+  const tOut = S.cash.today.filter(e => e.type === 'out').reduce((a, e) => a + e.amount, 0);
+  c.innerHTML = `
+    <div class="page-head"><div><h4>Cash Book</h4><div class="text-muted small">Accounts sends payments → Cashier pays & confirms (cash balance goes down) → Accounts adds the ERP JV number → Completed.</div></div></div>
+    <div class="stats">
+      <div class="stat ok"><div class="v">${st === undefined ? '…' : st ? money(st.balance) : 'Not set'}</div><div class="l">Cash balance now</div></div>
+      <div class="stat"><div class="v text-success">${money(tIn)}</div><div class="l">Cash in today</div></div>
+      <div class="stat"><div class="v text-danger">${money(tOut)}</div><div class="l">Paid out today</div></div>
+      <div class="stat warn"><div class="v">${money(reqTotal)}</div><div class="l">Waiting for cashier (${open.filter(e => e.status === 'requested').length})</div></div>
+      <div class="stat warn"><div class="v">${money(jvTotal)}</div><div class="l">Paid, waiting for JV (${open.filter(e => e.status === 'paid').length})</div></div>
+    </div>
+    ${tabs.length > 1 ? `<ul class="nav nav-pills mb-3 gap-1">${tabs.map(([k, l]) => `<li class="nav-item"><a class="nav-link ${k === S.cash.tab ? 'active' : ''}" href="#" data-ctab="${k}">${l}</a></li>`).join('')}</ul>` : ''}
+    <div id="cashBody"></div>`;
+  $$('[data-ctab]').forEach(a => a.onclick = e => { e.preventDefault(); S.cash.tab = a.dataset.ctab; renderCash(c); });
+  const body = $('#cashBody');
+  ({ cashier: cashierTab, officer: officerTab, report: cashReportTab, settings: cashSettingsTab })[S.cash.tab]?.(body, c);
+  $$('#cashBody form').forEach(f => [...f.elements].forEach(el => { const v = keep[`${f.id}|${f.dataset.id || ''}|${el.name}`]; if (el.name && v) el.value = v; }));
+}
+
+function cashTable(head, rows, { nums = [], name = 'cash', foot = null } = {}) { return table(head, rows, { nums, name, foot }); }
+
+function cashierTab(box, c) {
+  const st = S.cash.state;
+  if (st === null) {
+    box.innerHTML = `<div class="action-box bg-white" style="max-width:480px"><h6><i class="bi bi-safe"></i> Set opening cash balance</h6>
+      <p class="small text-muted">Enter the cash in hand right now. This is done only once; after this the balance moves with every cash in and payment.</p>
+      <form id="openForm">${amountInput()}<button class="btn btn-primary w-100 mt-2" type="submit">Save opening balance</button></form></div>`;
+    $('#openForm').onsubmit = async e => {
+      e.preventDefault();
+      const amt = Math.round(Number(readForm(e.target).amount));
+      if (!(amt >= 0)) return;
+      await busy(e.target.querySelector('[type=submit]'), () => runTransaction(db, async tx => {
+        const ref = doc(db, 'cash_state', 'main');
+        if ((await tx.get(ref)).exists()) throw new Error('Opening balance is already set.');
+        const t = todayStr();
+        tx.set(ref, { opening: amt, openingDate: t, balance: amt, setBy: S.uid, setByName: S.me.name, updatedAt: serverTimestamp() });
+        tx.set(doc(collection(db, 'cash_entries')), { type: 'opening', status: 'done', amount: amt, party: '', purpose: 'Opening balance', cashDate: t, cashAt: Date.now(), by: S.uid, byName: S.me.name, createdAt: serverTimestamp() });
+      })).catch(() => {});
+    };
+    return;
+  }
+  const reqs = [...S.cash.open.values()].filter(e => e.status === 'requested').sort((a, b) => (a.requestedAt || 0) - (b.requestedAt || 0));
+  const today = S.cash.today;
+  box.innerHTML = `<div class="row g-3">
+    <div class="col-lg-8"><div class="action-box bg-white">
+      <h6><i class="bi bi-hourglass-split text-warning"></i> Payments to make (${reqs.length})</h6>
+      <div class="small text-muted mb-2">Pay the person, then click <b>Confirm paid</b>. The amount is taken out of the cash balance.</div>
+      ${reqs.length ? cashTable(['No', 'Requested', 'Pay to', 'Amount', 'Purpose', 'Sent by', ''], reqs.map(e => [e.no, fmtDate(e.requestedDate) + ' ' + timeOf(e.requestedAt), { html: `<b>${esc(e.party)}</b>`, text: e.party },
+        { html: `<b>${money(e.amount)}</b>`, text: e.amount }, e.purpose || '-', e.requestedByName,
+        { html: `<div class="btn-group btn-group-sm"><button class="btn btn-success no-busy" data-pay="${e.id}"><i class="bi bi-check2-circle"></i> Confirm paid</button><button class="btn btn-outline-danger no-busy" data-rej="${e.id}">Reject</button></div>`, text: '' }]), { nums: [3], name: 'to-pay' })
+        : '<div class="empty"><i class="bi bi-check2-all"></i>No payments waiting.</div>'}
+    </div></div>
+    <div class="col-lg-4"><div class="action-box bg-white">
+      <h6><i class="bi bi-box-arrow-in-down text-success"></i> Cash in</h6>
+      <form id="cinForm">${amountInput()}
+        <input class="form-control mt-2" name="party" placeholder="Received from (e.g. Bank, Sales counter)" required maxlength="80">
+        <input class="form-control mt-2" name="purpose" placeholder="Remarks (optional)" maxlength="200">
+        <button class="btn btn-success w-100 mt-2" type="submit">Add cash in</button></form>
+    </div></div>
+    <div class="col-12"><div class="action-box bg-white">
+      <h6><i class="bi bi-journal-text"></i> Today's cash book · ${fmtDate(todayStr())}</h6>
+      ${cashTable(['Time', 'Type', 'No', 'From / Pay to', 'Details', 'In', 'Out', 'By'], today.map(e => [timeOf(e.cashAt), CASH_TYPE[e.type] || e.type, e.no || '', e.party || '', e.purpose || '',
+        e.type === 'out' ? '' : money(signed(e)), e.type === 'out' ? money(e.amount) : '', e.type === 'out' ? e.paidByName : e.byName]),
+        { nums: [5, 6], name: 'cash-today', foot: ['', 'Total', '', '', '', money(today.filter(e => e.type !== 'out').reduce((a, e) => a + signed(e), 0)), money(today.filter(e => e.type === 'out').reduce((a, e) => a + e.amount, 0)), ''] })}
+    </div></div></div>`;
+  $('#cinForm').onsubmit = async e => {
+    e.preventDefault();
+    const f = readForm(e.target); const amt = Math.round(Number(f.amount));
+    if (!(amt > 0)) return;
+    await busy(e.target.querySelector('[type=submit]'), () => runTransaction(db, async tx => {
+      const ref = doc(db, 'cash_state', 'main'); const s = await tx.get(ref);
+      if (!s.exists()) throw new Error('Set the opening balance first.');
+      tx.update(ref, { balance: (s.data().balance || 0) + amt, updatedAt: serverTimestamp() });
+      tx.set(doc(collection(db, 'cash_entries')), { type: 'in', status: 'done', amount: amt, party: f.party, purpose: f.purpose || '', cashDate: todayStr(), cashAt: Date.now(), by: S.uid, byName: S.me.name, createdAt: serverTimestamp() });
+    }), '✔ Added').then(() => e.target.reset()).catch(() => {});
+  };
+  $$('[data-pay]').forEach(b => b.onclick = async () => {
+    const en = S.cash.open.get(b.dataset.pay); if (!en) return;
+    if (!(await askConfirm(`Confirm you have paid <b>${money(en.amount)}</b> to <b>${esc(en.party)}</b>?<br><span class="small text-muted">${esc(en.no)} · ${esc(en.purpose || '')}</span>`, 'Yes, paid'))) return;
+    try {
+      await runTransaction(db, async tx => {
+        const ref = doc(db, 'cash_state', 'main'), eref = doc(db, 'cash_entries', en.id);
+        const [s, cur] = [await tx.get(ref), await tx.get(eref)];
+        if (cur.data()?.status !== 'requested') throw new Error('This payment was already handled.');
+        const bal = s.data()?.balance || 0;
+        if (bal < en.amount) throw new Error(`Not enough cash. Balance is ${money(bal)}.`);
+        tx.update(ref, { balance: bal - en.amount, updatedAt: serverTimestamp() });
+        tx.update(eref, { status: 'paid', paidBy: S.uid, paidByName: S.me.name, paidAt: Date.now(), paidDate: todayStr(), cashDate: todayStr(), cashAt: Date.now() });
+      });
+      toast(`✔ Paid ${money(en.amount)} to ${esc(en.party)}`, 'success');
+      cashNotify([en.requestedBy], `Paid ${money(en.amount)} to ${en.party} (${en.no}). Please add the ERP JV number.`);
+    } catch (err) { if (err.code) console.error(err); toast(esc(err.code ? friendlyError(err) : err.message), 'danger', 7000); }
+  });
+  $$('[data-rej]').forEach(b => b.onclick = () => {
+    const en = S.cash.open.get(b.dataset.rej); if (!en) return;
+    openModal(`Reject ${esc(en.no)}`, `<form id="rejForm"><div class="mb-2">${esc(en.party)} · ${money(en.amount)}</div>
+      <input class="form-control" name="reason" placeholder="Reason" required maxlength="200"><button class="btn btn-danger w-100 mt-2" type="submit">Reject payment</button></form>`, 'modal-md');
+    $('#rejForm').onsubmit = async e => {
+      e.preventDefault(); const reason = readForm(e.target).reason;
+      await busy(e.target.querySelector('[type=submit]'), () => updateDoc(doc(db, 'cash_entries', en.id), { status: 'rejected', rejectedBy: S.uid, rejectedByName: S.me.name, rejectedAt: Date.now(), reason }))
+        .then(() => { closeModal(); cashNotify([en.requestedBy], `Payment ${en.no} to ${en.party} (${money(en.amount)}) was rejected: ${reason}`); }).catch(() => {});
+    };
+  });
+}
+
+async function officerTab(box) {
+  const seeAll = S.perms.cashReports || S.me.role === 'superadmin';
+  const sub = S.cash.sub;
+  const mineOnly = seeAll ? S.cash.mine : true;
+  const pending = [...S.cash.open.values()].filter(e => !mineOnly || e.requestedBy === S.uid).sort((a, b) => (a.requestedAt || 0) - (b.requestedAt || 0));
+  const payees = [...new Set([...S.cash.open.values()].map(e => e.party))];
+  box.innerHTML = `<div class="row g-3">
+    <div class="col-lg-4"><div class="action-box bg-white">
+      <h6><i class="bi bi-send text-primary"></i> New payment for cashier</h6>
+      <form id="payForm">
+        <input class="form-control" name="party" placeholder="Pay to (name)" required maxlength="80" list="payeeList"><datalist id="payeeList">${payees.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+        <div class="mt-2">${amountInput()}</div>
+        <input class="form-control mt-2" name="purpose" placeholder="Purpose / remarks" maxlength="200">
+        <button class="btn btn-primary w-100 mt-2" type="submit">Send to cashier</button></form>
+    </div></div>
+    <div class="col-lg-8"><div class="action-box bg-white">
+      <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+        <ul class="nav nav-pills gap-1"><li class="nav-item"><a class="nav-link ${sub === 'pending' ? 'active' : ''}" href="#" data-sub="pending">Pending (${pending.length})</a></li>
+          <li class="nav-item"><a class="nav-link ${sub === 'completed' ? 'active' : ''}" href="#" data-sub="completed">Completed</a></li></ul>
+        ${seeAll ? `<div class="form-check ms-auto"><input class="form-check-input" type="checkbox" id="mineOnly" ${S.cash.mine ? 'checked' : ''}><label class="form-check-label small" for="mineOnly">Only my entries</label></div>` : ''}
+      </div>
+      <div id="offList"></div>
+    </div></div></div>`;
+  $$('[data-sub]').forEach(a => a.onclick = e => { e.preventDefault(); S.cash.sub = a.dataset.sub; officerTab(box); });
+  $('#mineOnly')?.addEventListener('change', e => { S.cash.mine = e.target.checked; officerTab(box); });
+  $('#payForm').onsubmit = async e => {
+    e.preventDefault();
+    const f = readForm(e.target); const amt = Math.round(Number(f.amount));
+    if (!(amt > 0)) return;
+    let no = '';
+    await busy(e.target.querySelector('[type=submit]'), () => runTransaction(db, async tx => {
+      const cref = doc(db, 'counters', 'cash'); const cs = await tx.get(cref);
+      const n = (cs.exists() ? cs.data().n || 0 : 0) + 1; no = `P-${String(n).padStart(4, '0')}`;
+      tx.set(cref, { n }, { merge: true });
+      tx.set(doc(collection(db, 'cash_entries')), { type: 'out', status: 'requested', no, amount: amt, party: f.party, purpose: f.purpose || '',
+        requestedBy: S.uid, requestedByName: S.me.name, requestedAt: Date.now(), requestedDate: todayStr(), createdAt: serverTimestamp() });
+    }), '✔ Sent').then(() => { e.target.reset(); cashNotify(cashierUids(), `Please pay ${money(amt)} to ${f.party} (${no}). ${f.purpose || ''}`); }).catch(() => {});
+  };
+  const list = $('#offList');
+  if (sub === 'pending') {
+    list.innerHTML = pending.length ? cashTable(['No', 'Requested', 'Pay to', 'Amount', 'Purpose', 'By', 'Status', 'Action'], pending.map(e => [e.no, fmtDate(e.requestedDate),
+      { html: `<b>${esc(e.party)}</b>`, text: e.party }, { html: `<b>${money(e.amount)}</b>`, text: e.amount }, e.purpose || '-', e.requestedByName,
+      { html: e.status === 'requested' ? '<span class="chip warn">Waiting for cashier</span>' : `<span class="chip ok">Paid ${fmtDate(e.paidDate)} ${timeOf(e.paidAt)}</span><div class="small text-muted">by ${esc(e.paidByName || '')}</div>`, text: e.status },
+      { html: e.status === 'paid' ? `<form class="d-flex gap-1 jvForm" data-id="${e.id}"><input class="form-control form-control-sm" name="jv" placeholder="ERP JV no." required maxlength="40" style="min-width:110px"><button class="btn btn-sm btn-primary no-busy" type="submit">Complete</button></form>`
+        : (e.requestedBy === S.uid || S.me.role === 'superadmin') ? `<button class="btn btn-sm btn-outline-danger no-busy" data-cancel="${e.id}">Cancel</button>` : '', text: '' }]), { nums: [3], name: 'payments-pending' })
+      : '<div class="empty"><i class="bi bi-check2-all"></i>Nothing pending.</div>';
+    $$('.jvForm', list).forEach(fm => fm.onsubmit = async ev => {
+      ev.preventDefault();
+      const jv = readForm(fm).jv;
+      await busy(fm.querySelector('button'), () => updateDoc(doc(db, 'cash_entries', fm.dataset.id), { status: 'completed', jv, jvBy: S.uid, jvByName: S.me.name, jvAt: Date.now(), completedDate: todayStr() }), '✔').catch(() => {});
+    });
+    $$('[data-cancel]', list).forEach(b => b.onclick = async () => {
+      const en = S.cash.open.get(b.dataset.cancel);
+      if (!(await askConfirm(`Cancel payment <b>${esc(en.no)}</b> to ${esc(en.party)} (${money(en.amount)})?`, 'Cancel payment'))) return;
+      try { await updateDoc(doc(db, 'cash_entries', en.id), { status: 'cancelled', cancelledBy: S.uid, cancelledByName: S.me.name, cancelledAt: Date.now() }); }
+      catch (err) { toast(esc(friendlyError(err)), 'danger'); }
+    });
+  } else {
+    const t = todayStr();
+    S.cash.cf ||= monthStart(t); S.cash.ct ||= t;
+    list.innerHTML = `<div class="d-flex flex-wrap gap-2 align-items-end mb-2">
+        <div><label class="form-label small mb-0">Completed from</label><input type="date" class="form-control form-control-sm" id="cfFrom" value="${S.cash.cf}"></div>
+        <div><label class="form-label small mb-0">To</label><input type="date" class="form-control form-control-sm" id="cfTo" value="${S.cash.ct}"></div>
+        <input class="form-control form-control-sm" id="cfQ" placeholder="Search name / JV / no." style="max-width:220px">
+      </div><div id="cfOut" class="text-muted small">Loading…</div>`;
+    const load = async () => {
+      S.cash.cf = $('#cfFrom').value || t; S.cash.ct = $('#cfTo').value || t;
+      const snap = await getDocs(query(collection(db, 'cash_entries'), where('completedDate', '>=', S.cash.cf)));
+      const all = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(e => e.completedDate <= S.cash.ct && (!mineOnly || e.requestedBy === S.uid))
+        .sort((a, b) => (b.jvAt || 0) - (a.jvAt || 0));
+      const draw = () => {
+        const q = $('#cfQ').value.trim().toLowerCase();
+        const rows = all.filter(e => !q || [e.no, e.party, e.jv, e.purpose].join(' ').toLowerCase().includes(q));
+        $('#cfOut').innerHTML = cashTable(['No', 'Pay to', 'Amount', 'Purpose', 'Paid on', 'Cashier', 'JV no.', 'JV by', 'Completed'], rows.map(e => [e.no, e.party, money(e.amount), e.purpose || '-',
+          fmtDate(e.paidDate), e.paidByName || '', { html: `<b>${esc(e.jv)}</b>`, text: e.jv }, e.jvByName || '', fmtDate(e.completedDate)]),
+          { nums: [2], name: 'payments-completed', foot: ['', 'Total', money(rows.reduce((a, e) => a + e.amount, 0)), '', '', '', '', '', ''] });
+      };
+      $('#cfQ').oninput = draw; draw();
+    };
+    $('#cfFrom').onchange = $('#cfTo').onchange = () => load().catch(err => toast(esc(friendlyError(err)), 'danger'));
+    load().catch(err => { console.error(err); $('#cfOut').textContent = friendlyError(err); });
+  }
+}
+
+async function cashReportTab(box) {
+  const t = todayStr();
+  const R = S.cash.r ||= { from: t, to: t };
+  const presets = [['Today', t, t], ['Yesterday', addDays(t, -1), addDays(t, -1)], ['This week', weekStart(t), t], ['This month', monthStart(t), t],
+    ['Last month', monthStart(addDays(monthStart(t), -1)), addDays(monthStart(t), -1)]];
+  box.innerHTML = `<div class="d-flex flex-wrap gap-1 mb-2">${presets.map(([l, f, e], k) => `<button class="btn btn-sm ${R.from === f && R.to === e ? 'btn-primary' : 'btn-outline-primary'} no-busy" data-cp="${k}">${l}</button>`).join('')}</div>
+    <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+      <div><label class="form-label small mb-0">From</label><input type="date" class="form-control" id="crFrom" value="${R.from}" max="${t}"></div>
+      <div><label class="form-label small mb-0">To</label><input type="date" class="form-control" id="crTo" value="${R.to}" max="${t}"></div>
+      <button class="btn btn-primary no-busy" id="crGo">Show</button>
+      <button class="btn btn-success no-busy" id="crXls"><i class="bi bi-file-earmark-excel"></i> Excel</button>
+      <button class="btn btn-danger no-busy" id="crPdf"><i class="bi bi-file-earmark-pdf"></i> PDF</button>
+    </div><div id="crOut" class="text-muted small">Loading…</div>`;
+  let V = null;
+  const load = async () => {
+    R.from = $('#crFrom').value || t; R.to = $('#crTo').value || t; if (R.to < R.from) [R.from, R.to] = [R.to, R.from];
+    const [snap, st] = await Promise.all([getDocs(query(collection(db, 'cash_entries'), where('cashDate', '>=', R.from))), getDoc(doc(db, 'cash_state', 'main'))]);
+    const moves = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(e => e.type !== 'out' || ['paid', 'completed'].includes(e.status));
+    const bal = st.exists() ? st.data().balance || 0 : 0;
+    const after = moves.filter(e => e.cashDate > R.to).reduce((a, e) => a + signed(e), 0);
+    const inRange = moves.filter(e => e.cashDate <= R.to).sort((a, b) => a.cashDate.localeCompare(b.cashDate) || (a.cashAt || 0) - (b.cashAt || 0));
+    const closing = bal - after;
+    // the one-time 'opening' entry is part of the opening balance, not cash in
+    const net = inRange.filter(e => e.type !== 'opening').reduce((a, e) => a + signed(e), 0);
+    const opening = closing - net;
+    const cin = inRange.filter(e => e.type !== 'out' && e.type !== 'opening').reduce((a, e) => a + signed(e), 0);
+    const out = inRange.filter(e => e.type === 'out');
+    const cout = out.reduce((a, e) => a + e.amount, 0);
+    const days = []; let run = opening;
+    for (let d = R.from; d <= R.to; d = addDays(d, 1)) {
+      const ds = inRange.filter(e => e.cashDate === d);
+      const i = ds.filter(e => e.type !== 'out' && e.type !== 'opening').reduce((a, e) => a + signed(e), 0), o = ds.filter(e => e.type === 'out').reduce((a, e) => a + e.amount, 0);
+      if (ds.length) days.push({ d, open: run, i, o, close: run + i - o, n: ds.filter(e => e.type === 'out').length });
+      run += i - o;
+    }
+    const byParty = new Map();
+    out.forEach(e => { const p = byParty.get(e.party) || { party: e.party, n: 0, amt: 0, noJv: 0 }; p.n++; p.amt += e.amount; if (e.status !== 'completed') p.noJv++; byParty.set(e.party, p); });
+    const parties = [...byParty.values()].sort((a, b) => b.amt - a.amt);
+    const noJv = out.filter(e => e.status !== 'completed');
+    V = { opening, cin, cout, closing, days, parties, inRange, noJv };
+    $('#crOut').innerHTML = `
+      <div class="stats">
+        <div class="stat"><div class="v">${money(opening)}</div><div class="l">Opening balance (${fmtDate(R.from)})</div></div>
+        <div class="stat ok"><div class="v text-success">${money(cin)}</div><div class="l">Cash in</div></div>
+        <div class="stat bad"><div class="v text-danger">${money(cout)}</div><div class="l">Paid out (${out.length} payments)</div></div>
+        <div class="stat"><div class="v">${money(closing)}</div><div class="l">Closing balance (${fmtDate(R.to)})</div></div>
+        <div class="stat warn"><div class="v">${noJv.length}</div><div class="l">Paid but JV missing</div></div>
+      </div>
+      <h6>Payments by person</h6>
+      ${cashTable(['Paid to', 'Payments', 'Total amount', 'JV missing'], parties.map(p => [p.party, p.n, money(p.amt), p.noJv || '-']), { nums: [1, 2, 3], name: 'cash-by-person', foot: ['Total', out.length, money(cout), noJv.length || '-'] })}
+      <h6 class="mt-3">Daily summary</h6>
+      ${cashTable(['Date', 'Opening', 'Cash in', 'Paid out', 'Payments', 'Closing'], days.map(x => [`${fmtDate(x.d)} (${weekday(x.d)})`, money(x.open), money(x.i), money(x.o), x.n, money(x.close)]), { nums: [1, 2, 3, 4, 5], name: 'cash-daily' })}
+      <h6 class="mt-3">All entries</h6>
+      ${cashTable(['Date', 'Time', 'Type', 'No', 'From / Pay to', 'Details', 'In', 'Out', 'JV no.', 'By'], inRange.map(e => [fmtDate(e.cashDate), timeOf(e.cashAt), CASH_TYPE[e.type] || e.type, e.no || '', e.party || '', e.purpose || '',
+        e.type === 'out' ? '' : money(signed(e)), e.type === 'out' ? money(e.amount) : '', e.type === 'out' ? (e.jv || { html: '<span class="chip warn">missing</span>', text: 'missing' }) : '', e.type === 'out' ? `${e.requestedByName || ''} → ${e.paidByName || ''}` : e.byName || '']),
+        { nums: [6, 7], name: 'cash-entries' })}`;
+  };
+  const go = () => load().catch(e => { console.error(e); toast(esc(friendlyError(e)), 'danger'); });
+  $$('[data-cp]').forEach(b => b.onclick = () => { const [, f, e] = presets[b.dataset.cp]; R.from = f; R.to = e; cashReportTab(box); });
+  $('#crGo').onclick = go;
+  $('#crXls').onclick = async () => {
+    if (!V) return;
+    const XLSX = await ensureXLSX(); const wb = XLSX.utils.book_new();
+    const add = (n, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.length ? rows : [{ Info: 'No data' }]), n);
+    add('Summary', [{ From: fmtDate(R.from), To: fmtDate(R.to), Opening: V.opening, 'Cash in': V.cin, 'Paid out': V.cout, Closing: V.closing, 'JV missing': V.noJv.length }]);
+    add('By person', V.parties.map(p => ({ 'Paid to': p.party, Payments: p.n, Amount: p.amt, 'JV missing': p.noJv })));
+    add('Daily', V.days.map(x => ({ Date: fmtDate(x.d), Opening: x.open, 'Cash in': x.i, 'Paid out': x.o, Payments: x.n, Closing: x.close })));
+    add('Entries', V.inRange.map(e => ({ Date: fmtDate(e.cashDate), Time: timeOf(e.cashAt), Type: CASH_TYPE[e.type] || e.type, No: e.no || '', 'From / Pay to': e.party || '', Details: e.purpose || '',
+      In: e.type === 'out' ? '' : signed(e), Out: e.type === 'out' ? e.amount : '', 'JV no.': e.jv || '', 'Requested by': e.requestedByName || '', 'Cashier': e.paidByName || e.byName || '' })));
+    XLSX.writeFile(wb, `Cash-${R.from}${R.to !== R.from ? '_to_' + R.to : ''}.xlsx`);
+  };
+  $('#crPdf').onclick = () => {
+    if (!V) return;
+    printDoc(`Cash report: ${fmtDate(R.from)}${R.to !== R.from ? ' to ' + fmtDate(R.to) : ''}`, [
+      ['kpi', [['Opening', money(V.opening)], ['Cash in', money(V.cin)], ['Paid out', money(V.cout)], ['Closing', money(V.closing)], ['JV missing', V.noJv.length]]],
+      ['Payments by person', ['Paid to', 'Payments', 'Total amount', 'JV missing'], V.parties.map(p => [p.party, p.n, money(p.amt), p.noJv || '-'])],
+      ['Daily summary', ['Date', 'Opening', 'Cash in', 'Paid out', 'Payments', 'Closing'], V.days.map(x => [fmtDate(x.d), money(x.open), money(x.i), money(x.o), x.n, money(x.close)])],
+      ['All entries', ['Date', 'Time', 'Type', 'No', 'From / Pay to', 'Details', 'In', 'Out', 'JV no.'], V.inRange.map(e => [fmtDate(e.cashDate), timeOf(e.cashAt), CASH_TYPE[e.type] || e.type, e.no || '', e.party || '', e.purpose || '',
+        e.type === 'out' ? '' : money(signed(e)), e.type === 'out' ? money(e.amount) : '', e.type === 'out' ? e.jv || 'missing' : ''])],
+    ]);
+  };
+  await go();
+}
+
+// simple printable page (Save as PDF)
+function printDoc(title, sections) {
+  const w = window.open('', '_blank');
+  if (!w) return toast('Please allow pop-ups for this site, then try again.', 'warning', 6000);
+  const tbl = (head, rows) => `<table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${head.length}">No data</td></tr>`}</tbody></table>`;
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+    body{font-family:Segoe UI,Arial,sans-serif;font-size:12px;color:#1f2937;margin:18px} h1{font-size:18px;color:#1f4e8c;margin:0 0 2px} h2{font-size:14px;color:#1f4e8c;margin:16px 0 6px}
+    .sub{color:#666;margin-bottom:10px} .kpi{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0} .kpi div{border:1px solid #d8dee9;border-radius:6px;padding:6px 10px} .kpi b{font-size:15px;display:block}
+    table{border-collapse:collapse;width:100%} th{background:#1f4e8c;color:#fff;text-align:left} th,td{border:1px solid #d8dee9;padding:4px 6px;vertical-align:top} tr{page-break-inside:avoid}
+    @page{size:A4;margin:12mm} @media print{.noprint{display:none}}</style></head><body>
+    <div class="noprint" style="margin-bottom:10px"><button onclick="window.print()">Save as PDF / Print</button></div>
+    <h1>${esc(title)}</h1><div class="sub">Printed ${esc(new Date().toLocaleString('en-GB'))} by ${esc(S.me.name)}</div>
+    ${sections.map(s => s[0] === 'kpi' ? `<div class="kpi">${s[1].map(([l, v]) => `<div>${esc(l)}<b>${esc(v)}</b></div>`).join('')}</div>` : `<h2>${esc(s[0])}</h2>${tbl(s[1], s[2])}`).join('')}
+    <script>setTimeout(function(){window.print()},400)<\/script></body></html>`);
+  w.document.close();
+}
+
+function cashSettingsTab(box) {
+  const st = S.cash.state;
+  const who = k => [...S.users.values()].filter(u => u.active !== false && effectivePerms(u)[k]).map(u => esc(u.name)).join(', ') || '<span class="text-muted">nobody yet</span>';
+  box.innerHTML = `<div class="row g-3"><div class="col-lg-6"><div class="action-box bg-white">
+      <h6><i class="bi bi-people"></i> Who has access</h6>
+      <div class="small mb-1"><b>Cashier:</b> ${who('cashier')}</div>
+      <div class="small mb-1"><b>Accounts officer (sends payments, adds JV):</b> ${who('cashOfficer')}</div>
+      <div class="small mb-2"><b>Cash reports:</b> ${who('cashReports')}</div>
+      <div class="small text-muted">Change access in <a href="#users">Users &amp; Access</a>: edit a user and tick Cashier / Accounts officer / Cash reports (or choose the role "Cashier" or "Accounts Officer").</div>
+    </div></div>
+    <div class="col-lg-6"><div class="action-box bg-white">
+      <h6><i class="bi bi-sliders"></i> Opening & adjustment</h6>
+      <div class="small mb-2">${st ? `Opening balance <b>${money(st.opening)}</b> set on ${fmtDate(st.openingDate)}. Balance now <b>${money(st.balance)}</b>.` : 'Opening balance is not set yet (the cashier sets it once).'}</div>
+      ${st ? `<form id="adjForm"><div class="small text-muted mb-1">Correct the balance after a cash count. Use a minus amount to reduce. It is saved as an "Adjustment" entry.</div>
+        <input class="form-control" type="number" name="amount" step="1" required placeholder="+ / - amount">
+        <input class="form-control mt-2" name="purpose" required maxlength="200" placeholder="Reason">
+        <button class="btn btn-outline-primary w-100 mt-2" type="submit">Save adjustment</button></form>` : ''}
+    </div></div></div>`;
+  $('#adjForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = readForm(e.target); const amt = Math.round(Number(f.amount));
+    if (!amt) return;
+    await busy(e.target.querySelector('[type=submit]'), () => runTransaction(db, async tx => {
+      const ref = doc(db, 'cash_state', 'main'); const s = await tx.get(ref);
+      tx.update(ref, { balance: (s.data().balance || 0) + amt, updatedAt: serverTimestamp() });
+      tx.set(doc(collection(db, 'cash_entries')), { type: 'adjust', status: 'done', amount: amt, party: '', purpose: f.purpose, cashDate: todayStr(), cashAt: Date.now(), by: S.uid, byName: S.me.name, createdAt: serverTimestamp() });
+    })).then(() => e.target.reset()).catch(() => {});
+  });
 }

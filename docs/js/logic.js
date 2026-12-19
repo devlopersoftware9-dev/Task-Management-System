@@ -2,9 +2,11 @@
 // Dates are handled as local "YYYY-MM-DD" strings.
 
 export const ROLES = {
-  superadmin: { label: 'Super Admin', perms: { assign: true, reports: true, viewAll: true, backup: true, dossier: true } },
+  superadmin: { label: 'Super Admin', perms: { assign: true, reports: true, viewAll: true, backup: true, dossier: true, cashier: true, cashOfficer: true, cashReports: true } },
   admin: { label: 'Admin (Assigner)', perms: { assign: true, reports: true, viewAll: false, backup: false, dossier: false } },
   user: { label: 'Assignee', perms: { assign: false, reports: false, viewAll: false, backup: false, dossier: false } },
+  cashier: { label: 'Cashier', perms: { cashier: true } },
+  accounts: { label: 'Accounts Officer', perms: { cashOfficer: true, cashReports: true } },
 };
 
 export const PERM_LABELS = {
@@ -13,6 +15,9 @@ export const PERM_LABELS = {
   viewAll: 'Can view all users\' tasks',
   backup: 'Can backup & archive data (Excel export, remove old completed tasks)',
   dossier: 'Can set up dossier work and see dossier reports',
+  cashier: 'Cashier: opening balance, cash in, confirm payments',
+  cashOfficer: 'Accounts officer: send payments to cashier, add ERP JV number',
+  cashReports: 'Can see all cash entries and cash reports',
 };
 
 export function pad(n) { return String(n).padStart(2, '0'); }

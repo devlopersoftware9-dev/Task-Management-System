@@ -36,7 +36,7 @@ service cloud.firestore {
     }
 
     match /counters/{id} {
-      allow read, write: if perm('assign');
+      allow read, write: if (id != 'cash' && perm('assign')) || (id == 'cash' && perm('cashOfficer'));
     }
 
     // ---- Tasks
@@ -98,6 +98,35 @@ service cloud.firestore {
       allow create, update: if active() && request.resource.data.uid == request.auth.uid
         && id == request.auth.uid + '_' + request.resource.data.date;
       allow delete: if perm('dossier');
+    }
+
+    // ---- Cash book
+    function cashAny() { return perm('cashier') || perm('cashOfficer') || perm('cashReports'); }
+    match /cash_state/{id} {
+      allow read: if cashAny();
+      allow create, update: if perm('cashier') || isSuper();
+      allow delete: if false;
+    }
+    match /cash_entries/{id} {
+      allow read: if cashAny();
+      allow create: if (perm('cashier') && request.resource.data.type in ['opening', 'in'] && request.resource.data.by == request.auth.uid)
+        || (isSuper() && request.resource.data.type == 'adjust')
+        || (perm('cashOfficer') && request.resource.data.type == 'out' && request.resource.data.status == 'requested'
+            && request.resource.data.requestedBy == request.auth.uid);
+      allow update: if isSuper()
+        // cashier pays or rejects a requested payment
+        || (perm('cashier') && resource.data.type == 'out' && resource.data.status == 'requested'
+            && request.resource.data.status in ['paid', 'rejected']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paidBy', 'paidByName', 'paidAt', 'paidDate', 'cashDate', 'cashAt',
+                 'rejectedBy', 'rejectedByName', 'rejectedAt', 'reason']))
+        // accounts officer adds the ERP JV number after payment
+        || (perm('cashOfficer') && resource.data.type == 'out' && resource.data.status == 'paid' && request.resource.data.status == 'completed'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'jv', 'jvBy', 'jvByName', 'jvAt', 'completedDate']))
+        // the officer who sent it can cancel before it is paid
+        || (perm('cashOfficer') && resource.data.type == 'out' && resource.data.status == 'requested' && resource.data.requestedBy == request.auth.uid
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledBy', 'cancelledByName', 'cancelledAt']));
+      allow delete: if false;
     }
 
     // ---- Notifications: only the receiver reads / clears them
