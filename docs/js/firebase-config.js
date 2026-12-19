@@ -12,4 +12,4 @@ export const firebaseConfig = {
 // Usernames is domain ke fake emails ban jate hain: ali -> ali@tms-users.app
 export const EMAIL_DOMAIN = "tms-users.app";
 
-export const APP_TITLE = "Task Management System";
+export const APP_TITLE = "OPEA Management";
