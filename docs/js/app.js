@@ -2103,14 +2103,14 @@ function renderCash(c) {
   const tOut = S.cash.today.filter(e => e.type === 'out').reduce((a, e) => a + e.amount, 0);
   c.innerHTML = `
     <div class="page-head"><div><h4>Cash Book</h4><div class="text-muted small">Accounts sends payments → Cashier pays & confirms (cash balance goes down) → Accounts adds the ERP JV number → Completed.</div></div></div>
-    <div class="stats">
+    ${['report', 'settings'].includes(S.cash.tab) ? '' : `<div class="stats">
       <div class="stat ok"><div class="v">${st === undefined ? '…' : st ? money(st.balance) : 'Not set'}</div><div class="l">Cash balance now</div></div>
       <div class="stat"><div class="v text-success">${money(tIn)}</div><div class="l">Cash in today</div></div>
       <div class="stat"><div class="v text-danger">${money(tOut)}</div><div class="l">Paid out today</div></div>
       <div class="stat warn"><div class="v">${money(reqTotal)}</div><div class="l">Waiting for cashier (${open.filter(e => e.status === 'requested').length})</div></div>
       <div class="stat warn"><div class="v">${money(jvTotal)}</div><div class="l">Paid, waiting for JV (${open.filter(e => e.status === 'paid').length})</div></div>
-    </div>
-    ${tabs.length > 1 ? `<ul class="nav nav-pills mb-3 gap-1">${tabs.map(([k, l]) => `<li class="nav-item"><a class="nav-link ${k === S.cash.tab ? 'active' : ''}" href="#" data-ctab="${k}">${l}</a></li>`).join('')}</ul>` : ''}
+    </div>`}
+    ${tabs.length > 1 ? `<ul class="nav nav-tabs cash-tabs mb-3">${tabs.map(([k, l]) => `<li class="nav-item"><a class="nav-link ${k === S.cash.tab ? 'active' : ''}" href="#" data-ctab="${k}">${l}</a></li>`).join('')}</ul>` : ''}
     <div id="cashBody"></div>`;
   $$('[data-ctab]').forEach(a => a.onclick = e => { e.preventDefault(); S.cash.tab = a.dataset.ctab; renderCash(c); });
   const body = $('#cashBody');
@@ -2293,13 +2293,13 @@ async function cashReportTab(box) {
   const R = S.cash.r ||= { from: t, to: t };
   const presets = [['Today', t, t], ['Yesterday', addDays(t, -1), addDays(t, -1)], ['This week', weekStart(t), t], ['This month', monthStart(t), t],
     ['Last month', monthStart(addDays(monthStart(t), -1)), addDays(monthStart(t), -1)]];
-  box.innerHTML = `<div class="d-flex flex-wrap gap-1 mb-2">${presets.map(([l, f, e], k) => `<button class="btn btn-sm ${R.from === f && R.to === e ? 'btn-primary' : 'btn-outline-primary'} no-busy" data-cp="${k}">${l}</button>`).join('')}</div>
-    <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
-      <div><label class="form-label small mb-0">From</label><input type="date" class="form-control" id="crFrom" value="${R.from}" max="${t}"></div>
-      <div><label class="form-label small mb-0">To</label><input type="date" class="form-control" id="crTo" value="${R.to}" max="${t}"></div>
-      <button class="btn btn-primary no-busy" id="crGo">Show</button>
-      <button class="btn btn-success no-busy" id="crXls"><i class="bi bi-file-earmark-excel"></i> Excel</button>
-      <button class="btn btn-danger no-busy" id="crPdf"><i class="bi bi-file-earmark-pdf"></i> PDF</button>
+  box.innerHTML = `<div class="cr-bar">
+      <div class="btn-group btn-group-sm flex-wrap" role="group">${presets.map(([l, f, e], k) => `<button class="btn ${R.from === f && R.to === e ? 'btn-primary' : 'btn-outline-primary'} no-busy" data-cp="${k}">${l}</button>`).join('')}</div>
+      <div class="cr-dates"><label>From</label><input type="date" class="form-control form-control-sm" id="crFrom" value="${R.from}" max="${t}">
+        <label>To</label><input type="date" class="form-control form-control-sm" id="crTo" value="${R.to}" max="${t}">
+        <button class="btn btn-sm btn-primary no-busy" id="crGo">Show</button></div>
+      <div class="cr-exp"><button class="btn btn-sm btn-outline-success no-busy" id="crXls"><i class="bi bi-file-earmark-excel"></i> Excel</button>
+        <button class="btn btn-sm btn-outline-danger no-busy" id="crPdf"><i class="bi bi-file-earmark-pdf"></i> PDF</button></div>
     </div><div id="crOut" class="text-muted small">Loading…</div>`;
   let V = null;
   const load = async () => {
@@ -2328,26 +2328,47 @@ async function cashReportTab(box) {
     const parties = [...byParty.values()].sort((a, b) => b.amt - a.amt);
     const noJv = out.filter(e => e.status !== 'completed');
     V = { opening, cin, cout, closing, days, parties, inRange, noJv };
+    const period = R.from === R.to ? fmtDate(R.from) : `${fmtDate(R.from)} to ${fmtDate(R.to)}`;
+    const noJvAmt = noJv.reduce((x, e) => x + e.amount, 0);
+    const box2 = (title, sub, inner, cls = '') => `<div class="cr-card ${cls}"><div class="cr-card-h"><b>${title}</b><span>${sub}</span></div>${inner}</div>`;
+    const empty = txt => `<div class="cr-empty"><i class="bi bi-inbox"></i> ${txt}</div>`;
+    const tbl = (cols, head, rows, foot) => `<table class="cr-tbl"><colgroup>${cols.map(w => `<col style="width:${w}%">`).join('')}</colgroup>
+      <thead><tr>${head.map(([h, n]) => `<th class="${n ? 'num' : ''}">${h}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(r => `<tr>${r.map((v, i) => `<td class="${head[i][1] ? 'num' : ''}" data-label="${head[i][0]}">${v}</td>`).join('')}</tr>`).join('')}</tbody>
+      ${foot ? `<tfoot><tr>${foot.map((v, i) => `<td class="${head[i][1] ? 'num' : ''}" data-label="${head[i][0]}">${v}</td>`).join('')}</tr></tfoot>` : ''}</table>`;
+    const typeChip = e => `<span class="cr-type t-${e.type}">${CASH_TYPE[e.type] || esc(e.type)}</span>`;
+    const amtCell = (v, cls) => (v ? `<span class="${cls}">${money(v)}</span>` : '<span class="text-muted">-</span>');
     $('#crOut').innerHTML = `
-      <div class="stats">
-        <div class="stat"><div class="v">${money(opening)}</div><div class="l">Opening balance (${fmtDate(R.from)})</div></div>
-        <div class="stat ok"><div class="v text-success">${money(cin)}</div><div class="l">Cash in</div></div>
-        <div class="stat bad"><div class="v text-danger">${money(cout)}</div><div class="l">Paid out (${out.length} payments)</div></div>
-        <div class="stat"><div class="v">${money(closing)}</div><div class="l">Closing balance (${fmtDate(R.to)})</div></div>
-        <div class="stat warn"><div class="v">${noJv.length}</div><div class="l">Paid but JV missing</div></div>
+      <div class="cr-period"><i class="bi bi-calendar3"></i> ${period}</div>
+      <div class="cr-flow">
+        <div class="cr-f"><span>Opening balance</span><b>${money(opening)}</b><small>start of ${fmtDate(R.from)}</small></div>
+        <div class="cr-op">+</div>
+        <div class="cr-f in"><span>Cash in</span><b>${money(cin)}</b><small>${inRange.filter(e => e.type === 'in').length} entries</small></div>
+        <div class="cr-op">−</div>
+        <div class="cr-f out"><span>Paid out</span><b>${money(cout)}</b><small>${out.length} payments</small></div>
+        <div class="cr-op">=</div>
+        <div class="cr-f close"><span>Closing balance</span><b>${money(closing)}</b><small>end of ${fmtDate(R.to)}</small></div>
       </div>
-      <h6>Payments by person</h6>
-      ${cashTable(['Paid to', 'Payments', 'Total amount', 'JV missing'], parties.map(p => [p.party, p.n, money(p.amt), p.noJv || '-']), { nums: [1, 2, 3], name: 'cash-by-person', foot: ['Total', out.length, money(cout), noJv.length || '-'] })}
-      <h6 class="mt-3">Daily summary</h6>
-      ${cashTable(['Date', 'Opening', 'Cash in', 'Paid out', 'Payments', 'Closing'], days.map(x => [`${fmtDate(x.d)} (${weekday(x.d)})`, money(x.open), money(x.i), money(x.o), x.n, money(x.close)]), { nums: [1, 2, 3, 4, 5], name: 'cash-daily' })}
-      <h6 class="mt-3">All entries</h6>
-      ${cashTable(['Date', 'Time', 'Type', 'No', 'From / Pay to', 'Details', 'In', 'Out', 'JV no.', 'By'], inRange.map(e => [fmtDate(e.cashDate), timeOf(e.cashAt), CASH_TYPE[e.type] || e.type, e.no || '', e.party || '', e.purpose || '',
-        e.type === 'out' ? '' : money(signed(e)), e.type === 'out' ? money(e.amount) : '', e.type === 'out' ? (e.jv || { html: '<span class="chip warn">missing</span>', text: 'missing' }) : '', e.type === 'out' ? `${e.requestedByName || ''} → ${e.paidByName || ''}` : e.byName || '']),
-        { nums: [6, 7], name: 'cash-entries' })}`;
+      ${noJv.length ? `<div class="cr-alert warn"><i class="bi bi-exclamation-triangle-fill"></i> <b>${noJv.length} payment${noJv.length > 1 ? 's' : ''} (${money(noJvAmt)})</b> paid but ERP JV number is still missing.</div>`
+        : out.length ? `<div class="cr-alert ok"><i class="bi bi-check-circle-fill"></i> All ${out.length} payments have a JV number.</div>` : ''}
+      <div class="cr-grid">
+        ${box2('Daily summary', `${days.length} day${days.length === 1 ? '' : 's'}`, days.length ? tbl([20, 18, 17, 17, 11, 17], [['Date'], ['Opening', 1], ['Cash in', 1], ['Paid out', 1], ['Count', 1], ['Closing', 1]],
+          days.map(x => [`${fmtDate(x.d)} <span class="text-muted">${weekday(x.d)}</span>`, money(x.open), amtCell(x.i, 'c-in'), amtCell(x.o, 'c-out'), x.n || '-', `<b>${money(x.close)}</b>`]),
+          days.length > 1 ? ['<b>Total</b>', money(opening), amtCell(cin, 'c-in'), amtCell(cout, 'c-out'), out.length, `<b>${money(closing)}</b>`] : null) : empty('No cash movement in this period.'))}
+        ${box2('Payments by person', `${parties.length} ${parties.length === 1 ? 'person' : 'people'}`, parties.length ? tbl([42, 16, 26, 16], [['Paid to'], ['Count', 1], ['Amount', 1], ['No JV', 1]],
+          parties.map(p => [esc(p.party), p.n, `<b>${money(p.amt)}</b>`, p.noJv ? `<span class="cr-type t-warn">${p.noJv}</span>` : '<span class="text-muted">-</span>']),
+          ['<b>Total</b>', out.length, `<b>${money(cout)}</b>`, noJv.length || '-']) : empty('No payments in this period.'))}
+      </div>
+      ${box2('All entries', `${inRange.length} entr${inRange.length === 1 ? 'y' : 'ies'}`, inRange.length ? tbl([12, 11, 7, 13, 18, 10, 10, 9, 10], [['Date / time'], ['Type'], ['No'], ['From / Pay to'], ['Details'], ['In', 1], ['Out', 1], ['JV no.'], ['By']],
+        inRange.map(e => [`<span class="text-nowrap">${fmtDate(e.cashDate)}</span><div class="small text-muted">${timeOf(e.cashAt)}</div>`, typeChip(e), esc(e.no || ''), esc(e.party || ''), `<span class="cr-wrap">${esc(e.purpose || '')}</span>`,
+          e.type === 'out' ? '' : amtCell(signed(e), signed(e) < 0 ? 'c-out' : 'c-in'), e.type === 'out' ? amtCell(e.amount, 'c-out') : '',
+          e.type === 'out' ? (e.jv ? `<span class="text-nowrap">${esc(e.jv)}</span>` : '<span class="cr-type t-warn">missing</span>') : '',
+          `<span class="small">${esc(e.type === 'out' ? `${e.requestedByName || ''} → ${e.paidByName || ''}` : e.byName || '')}</span>`])) : empty('No entries in this period.'), 'full')}`;
   };
   const go = () => load().catch(e => { console.error(e); toast(esc(friendlyError(e)), 'danger'); });
   $$('[data-cp]').forEach(b => b.onclick = () => { const [, f, e] = presets[b.dataset.cp]; R.from = f; R.to = e; cashReportTab(box); });
   $('#crGo').onclick = go;
+  $('#crFrom').onchange = $('#crTo').onchange = () => { $$('[data-cp]').forEach(b => b.className = b.className.replace('btn-primary', 'btn-outline-primary')); go(); };
   $('#crXls').onclick = async () => {
     if (!V) return;
     const XLSX = await ensureXLSX(); const wb = XLSX.utils.book_new();
