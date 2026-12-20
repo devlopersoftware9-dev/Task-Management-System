@@ -2353,7 +2353,7 @@ async function cashReportTab(box) {
         : out.length ? `<div class="cr-alert ok"><i class="bi bi-check-circle-fill"></i> All ${out.length} payments have a JV number.</div>` : ''}
       <div class="cr-grid">
         ${box2('Daily summary', `${days.length} day${days.length === 1 ? '' : 's'}`, days.length ? tbl([20, 18, 17, 17, 11, 17], [['Date'], ['Opening', 1], ['Cash in', 1], ['Paid out', 1], ['Count', 1], ['Closing', 1]],
-          days.map(x => [`${fmtDate(x.d)} <span class="text-muted">${weekday(x.d)}</span>`, money(x.open), amtCell(x.i, 'c-in'), amtCell(x.o, 'c-out'), x.n || '-', `<b>${money(x.close)}</b>`]),
+          days.map(x => [`<span class="text-nowrap">${fmtDate(x.d)} <span class="text-muted">${weekday(x.d)}</span></span>`, money(x.open), amtCell(x.i, 'c-in'), amtCell(x.o, 'c-out'), x.n || '-', `<b>${money(x.close)}</b>`]),
           days.length > 1 ? ['<b>Total</b>', money(opening), amtCell(cin, 'c-in'), amtCell(cout, 'c-out'), out.length, `<b>${money(closing)}</b>`] : null) : empty('No cash movement in this period.'))}
         ${box2('Payments by person', `${parties.length} ${parties.length === 1 ? 'person' : 'people'}`, parties.length ? tbl([42, 16, 26, 16], [['Paid to'], ['Count', 1], ['Amount', 1], ['No JV', 1]],
           parties.map(p => [esc(p.party), p.n, `<b>${money(p.amt)}</b>`, p.noJv ? `<span class="cr-type t-warn">${p.noJv}</span>` : '<span class="text-muted">-</span>']),
