@@ -2051,7 +2051,7 @@ const money = n => 'Rs ' + Math.round(Number(n) || 0).toLocaleString('en-PK');
 const CASH_TYPE = { opening: 'Opening balance', in: 'Cash in', out: 'Payment', adjust: 'Adjustment' };
 const signed = e => (e.type === 'out' ? -1 : 1) * (Number(e.amount) || 0);
 function startCash() {
-  S.cash = { state: undefined, open: new Map(), today: [], todayDate: '', unsubToday: null, tab: S.cash?.tab || '', sub: S.cash?.sub || 'pending', mine: S.cash?.mine ?? true, r: S.cash?.r };
+  S.cash = { state: undefined, open: new Map(), today: [], todayDate: '', unsubToday: null, tab: S.cash?.tab || '', sub: S.cash?.sub || 'pending', mine: S.cash?.mine ?? false, r: S.cash?.r };
   if (!hasCash()) return;
   const redraw = () => { renderNav(); if (currentPage() === 'cash') refreshPage(); };
   S.unsubs.push(onSnapshot(doc(db, 'cash_state', 'main'), d => { S.cash.state = d.exists() ? d.data() : null; redraw(); }, e => console.warn('cash state', e.code)));
@@ -2223,7 +2223,7 @@ async function officerTab(box) {
       <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
         <ul class="nav nav-pills gap-1"><li class="nav-item"><a class="nav-link ${sub === 'pending' ? 'active' : ''}" href="#" data-sub="pending">Pending (${pending.length})</a></li>
           <li class="nav-item"><a class="nav-link ${sub === 'completed' ? 'active' : ''}" href="#" data-sub="completed">Completed</a></li></ul>
-        ${seeAll ? `<div class="form-check ms-auto"><input class="form-check-input" type="checkbox" id="mineOnly" ${S.cash.mine ? 'checked' : ''}><label class="form-check-label small" for="mineOnly">Only my entries</label></div>` : ''}
+        ${seeAll ? `<div class="form-check ms-auto"><input class="form-check-input" type="checkbox" id="mineOnly" ${S.cash.mine ? 'checked' : ''}><label class="form-check-label small" for="mineOnly">Only payments I sent</label></div>` : ''}
       </div>
       <div id="offList"></div>
     </div></div></div>`;
@@ -2272,14 +2272,16 @@ async function officerTab(box) {
     const load = async () => {
       S.cash.cf = $('#cfFrom').value || t; S.cash.ct = $('#cfTo').value || t;
       const snap = await getDocs(query(collection(db, 'cash_entries'), where('completedDate', '>=', S.cash.cf)));
-      const all = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(e => e.completedDate <= S.cash.ct && (!mineOnly || e.requestedBy === S.uid))
-        .sort((a, b) => (b.jvAt || 0) - (a.jvAt || 0));
+      const inRange = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(e => e.completedDate <= S.cash.ct);
+      const all = inRange.filter(e => !mineOnly || e.requestedBy === S.uid).sort((a, b) => (b.jvAt || 0) - (a.jvAt || 0));
+      const hidden = inRange.length - all.length;
       const draw = () => {
         const q = $('#cfQ').value.trim().toLowerCase();
         const rows = all.filter(e => !q || [e.no, e.party, e.jv, e.purpose].join(' ').toLowerCase().includes(q));
-        $('#cfOut').innerHTML = cashTable(['No', 'Pay to', 'Amount', 'Purpose', 'Paid on', 'Cashier', 'JV no.', 'JV by', 'Completed'], rows.map(e => [e.no, e.party, money(e.amount), e.purpose || '-',
+        $('#cfOut').innerHTML = (hidden ? `<div class="cr-alert warn small py-1 mb-2"><i class="bi bi-eye-slash"></i> ${hidden} completed payment${hidden > 1 ? 's' : ''} sent by other officers ${hidden > 1 ? 'are' : 'is'} hidden. Untick "Only payments I sent" to see ${hidden > 1 ? 'them' : 'it'}.</div>` : '')
+          + cashTable(['No', 'Pay to', 'Amount', 'Purpose', 'Sent by', 'Paid on', 'Cashier', 'JV no.', 'JV by', 'Completed'], rows.map(e => [e.no, e.party, money(e.amount), e.purpose || '-', e.requestedByName || '',
           fmtDate(e.paidDate), e.paidByName || '', { html: `<b>${esc(e.jv)}</b>`, text: e.jv }, e.jvByName || '', fmtDate(e.completedDate)]),
-          { nums: [2], name: 'payments-completed', foot: ['', 'Total', money(rows.reduce((a, e) => a + e.amount, 0)), '', '', '', '', '', ''] });
+          { nums: [2], name: 'payments-completed', foot: ['', 'Total', money(rows.reduce((a, e) => a + e.amount, 0)), '', '', '', '', '', '', ''] });
       };
       $('#cfQ').oninput = draw; draw();
     };
